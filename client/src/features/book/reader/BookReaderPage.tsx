@@ -657,71 +657,54 @@ export default function BookReaderPage() {
         rendition.hooks.content.register((contents: any) => {
           if (!contents || !contents.document) return;
 
-          // 1. 动态向 iframe head 注入与 Pages 模式 100% 完全相同的划线高亮与 💭 气泡样式
+          // 1. 动态向 iframe head 注入 EPUB.js annotations SVG 高亮样式与段首气泡样式
           try {
             const styleEl = contents.document.createElement('style');
             styleEl.setAttribute('id', 'epubjs-highlight-cursor-fix');
             styleEl.textContent = `
-              .web-reader-hl,
-              mark.web-reader-hl {
-                cursor: pointer !important;
-                border-radius: 3px !important;
-                padding: 1px 3px !important;
-                margin: 0 -1px !important;
-                transition: filter 0.15s ease, background-color 0.15s ease !important;
-                color: #ffffff !important;
-                font-weight: 500 !important;
-                text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85) !important;
-                display: inline !important;
+              /* EPUB.js 官方 SVG 注解图层样式 */
+              svg.epubjs-annotations,
+              .epubjs-annotations {
+                position: absolute !important;
+                top: 0 !important;
+                left: 0 !important;
+                pointer-events: auto !important;
+                z-index: 10 !important;
               }
-              .web-reader-hl:hover,
-              mark.web-reader-hl:hover {
-                filter: brightness(1.2) !important;
-                box-shadow: 0 0 10px rgba(255, 255, 255, 0.2) !important;
-              }
-              .web-reader-hl.hl-yellow, mark.web-reader-hl.hl-yellow {
-                background-color: rgba(250, 204, 21, 0.22) !important;
-                border-bottom: 2.5px solid #facc15 !important;
-              }
-              .web-reader-hl.hl-green, mark.web-reader-hl.hl-green {
-                background-color: rgba(74, 222, 128, 0.22) !important;
-                border-bottom: 2.5px solid #4ade80 !important;
-              }
-              .web-reader-hl.hl-blue, mark.web-reader-hl.hl-blue {
-                background-color: rgba(96, 165, 250, 0.22) !important;
-                border-bottom: 2.5px solid #60a5fa !important;
-              }
-              .web-reader-hl.hl-pink, mark.web-reader-hl.hl-pink {
-                background-color: rgba(244, 114, 182, 0.22) !important;
-                border-bottom: 2.5px solid #f472b6 !important;
-              }
-              .web-reader-hl.hl-purple, mark.web-reader-hl.hl-purple {
-                background-color: rgba(192, 132, 252, 0.22) !important;
-                border-bottom: 2.5px solid #c084fc !important;
-              }
-              .wechat-note-indicator-badge,
-              mark.web-reader-hl .wechat-note-indicator-badge {
-                display: inline-block !important;
-                font-size: 14px !important;
-                line-height: 1 !important;
-                margin-right: 4px !important;
-                margin-left: 0 !important;
-                vertical-align: 0px !important;
+              .epubjs-hl,
+              .epubjs-hl rect,
+              [class*="epubjs-hl"] rect {
                 cursor: pointer !important;
                 pointer-events: auto !important;
-                background: transparent !important;
-                border: none !important;
-                box-shadow: none !important;
-                padding: 0 !important;
-                transition: transform 0.15s ease, opacity 0.15s ease !important;
-                user-select: none !important;
-                opacity: 0.9 !important;
-                text-shadow: none !important;
+                transition: opacity 0.15s ease !important;
               }
-              .wechat-note-indicator-badge:hover,
-              mark.web-reader-hl .wechat-note-indicator-badge:hover {
-                transform: scale(1.3) !important;
-                opacity: 1 !important;
+              .epubjs-hl:hover rect {
+                opacity: 0.8 !important;
+              }
+              .epubjs-hl.hl-yellow rect, .hl-yellow rect {
+                fill: #facc15 !important;
+                fill-opacity: 0.38 !important;
+              }
+              .epubjs-hl.hl-green rect, .hl-green rect {
+                fill: #4ade80 !important;
+                fill-opacity: 0.38 !important;
+              }
+              .epubjs-hl.hl-blue rect, .hl-blue rect {
+                fill: #60a5fa !important;
+                fill-opacity: 0.38 !important;
+              }
+              .epubjs-hl.hl-pink rect, .hl-pink rect {
+                fill: #f472b6 !important;
+                fill-opacity: 0.38 !important;
+              }
+              .epubjs-hl.hl-purple rect, .hl-purple rect {
+                fill: #c084fc !important;
+                fill-opacity: 0.38 !important;
+              }
+              .web-reader-hl {
+                background-color: rgba(250, 204, 21, 0.25) !important;
+                border-bottom: 2.5px solid #facc15 !important;
+                cursor: pointer !important;
               }
             `;
             contents.document.head?.appendChild(styleEl);

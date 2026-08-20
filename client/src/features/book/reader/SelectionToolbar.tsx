@@ -176,24 +176,6 @@ export default function SelectionToolbar({
       style={style}
     >
       <div className="selection-toolbar-container">
-        {/* 微信读书风格顶部标题与关闭栏 */}
-        {(hasNote || isEditingNote) && (
-          <div className="selection-toolbar-header">
-            <div className="toolbar-header-title">
-              <span className="header-icon">💭</span>
-              <span>{activeNote ? 'My Note' : 'Add Note'}</span>
-            </div>
-            <button
-              type="button"
-              className="toolbar-close-btn"
-              onClick={onClose}
-              title="Close"
-            >
-              ✕
-            </button>
-          </div>
-        )}
-
         {/* 核心快捷操作栏 */}
         <div className="selection-toolbar">
           {/* 1. 复制 */}
@@ -251,7 +233,7 @@ export default function SelectionToolbar({
             title={hasNote ? 'Edit note' : 'Write a note/thought'}
           >
             <span className="toolbar-icon">💭</span>
-            <span className="toolbar-label">{hasNote ? 'Note' : 'Note'}</span>
+            <span className="toolbar-label">Note</span>
           </button>
 
           {/* 4. 查询 */}
@@ -269,7 +251,7 @@ export default function SelectionToolbar({
             <span className="toolbar-label">Look Up</span>
           </button>
 
-          {/* 5. 删除划线（若已有划线且无关联笔记时直接显示在工具栏） */}
+          {/* 5. 删除划线（无关联笔记时） */}
           {highlightId && !hasNote && !isEditingNote && (
             <button
               type="button"
@@ -284,6 +266,16 @@ export default function SelectionToolbar({
               <span className="toolbar-label">Delete</span>
             </button>
           )}
+
+          {/* 6. 右侧轻量关闭按钮 */}
+          <button
+            type="button"
+            className="toolbar-btn toolbar-close-chip"
+            onClick={onClose}
+            title="Close"
+          >
+            <span className="toolbar-icon">✕</span>
+          </button>
         </div>
 
         {/* 划线 5 色选择器 */}
@@ -350,7 +342,7 @@ export default function SelectionToolbar({
                 ref={textareaRef}
                 className="wechat-note-textarea"
                 rows={3}
-                placeholder="Write your note or thoughts about this selection..."
+                placeholder="Write your thoughts..."
                 value={noteInput}
                 onChange={(e) => setNoteInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -387,51 +379,42 @@ export default function SelectionToolbar({
           </div>
         ) : hasNote ? (
           <div className="wechat-note-card display" onClick={(e) => e.stopPropagation()}>
-            {/* 用户头像与身份标识 */}
-            <div className="wechat-note-author-row">
-              <div className="wechat-note-avatar">
-                <span className="avatar-emoji">🌟</span>
-              </div>
-              <div className="wechat-note-author-info">
-                <span className="author-name">My Notes</span>
-                {activeNote?.createdAt && (
-                  <span className="note-time">
-                    {new Date(activeNote.createdAt).toLocaleDateString()}
-                  </span>
-                )}
-              </div>
-              <span className="wechat-note-badge">My Note</span>
-            </div>
-
             {/* 笔记正文 */}
             <div className="wechat-note-body">
               <p className="wechat-note-content-text">{activeNote?.content}</p>
             </div>
 
-            {/* 笔记卡片底部操作栏 */}
+            {/* 笔记卡片底部操作与时间 */}
             <div className="wechat-note-footer-bar">
-              <button
-                type="button"
-                className="wechat-footer-action-btn btn-delete"
-                onClick={handleDeleteNoteClick}
-                title="Delete this note"
-              >
-                <span className="action-icon">🗑️</span>
-                <span>Delete</span>
-              </button>
+              {activeNote?.createdAt && (
+                <span className="note-time">
+                  {new Date(activeNote.createdAt).toLocaleDateString()}
+                </span>
+              )}
+              <div className="wechat-note-footer-actions">
+                <button
+                  type="button"
+                  className="wechat-footer-action-btn btn-delete"
+                  onClick={handleDeleteNoteClick}
+                  title="Delete note"
+                >
+                  <span className="action-icon">🗑️</span>
+                  <span>Delete</span>
+                </button>
 
-              <button
-                type="button"
-                className="wechat-footer-action-btn btn-edit"
-                onClick={() => {
-                  setNoteInput(activeNote?.content || '');
-                  setIsEditingNote(true);
-                }}
-                title="Edit this note"
-              >
-                <span className="action-icon">✏️</span>
-                <span>Edit</span>
-              </button>
+                <button
+                  type="button"
+                  className="wechat-footer-action-btn btn-edit"
+                  onClick={() => {
+                    setNoteInput(activeNote?.content || '');
+                    setIsEditingNote(true);
+                  }}
+                  title="Edit note"
+                >
+                  <span className="action-icon">✏️</span>
+                  <span>Edit</span>
+                </button>
+              </div>
             </div>
           </div>
         ) : null}
