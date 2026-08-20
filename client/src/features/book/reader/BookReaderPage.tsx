@@ -1191,50 +1191,95 @@ export default function BookReaderPage() {
     }
   };
 
-  // 从侧边栏点击划线：跳转并唤起工具栏
-  const handleNavigateHighlight = useCallback((hl: HighlightItem) => {
+  // 统一的划线与笔记高精度分栏跳转定位函数
+  const navigateToHighlightOrNote = useCallback(async (hl: HighlightItem) => {
     if (!renditionRef.current || !hl.cfi_range) return;
     setActivePanel(null);
     setSelectionPosition(null);
     setActiveHighlightId(null);
     isTurningPageRef.current = false;
-    renditionRef.current.display(hl.cfi_range).then(() => {
+
+    const rendition = renditionRef.current;
+    const manager = (rendition as any)?.manager;
+
+    try {
+      // 1. 先调用 display 确保加载到正确的章节
+      await rendition.display(hl.cfi_range);
+    } catch (err) {
+      console.warn('rendition.display error, trying fallback:', err);
+    }
+
+    // 2. 等待 DOM 渲染后，通过 mark.offsetLeft 进行绝对精确的分栏页码对齐
+    setTimeout(() => {
+      applyAllHighlightsAndNotes();
+
+      const iframes = viewerRef.current?.querySelectorAll('iframe') || [];
+      let targetMark: HTMLElement | null = null;
+      let targetIframe: HTMLIFrameElement | null = null;
+
+      // 在当前已加载章节中查找匹配的 mark 元素
+      for (let i = 0; i < iframes.length; i++) {
+        const ifr = iframes[i] as HTMLIFrameElement;
+        try {
+          const doc = ifr.contentDocument;
+          if (doc) {
+            let m = doc.querySelector(`mark[data-highlight-id="${hl.id}"]`) as HTMLElement | null;
+            if (!m && hl.text) {
+              const allMarks = doc.querySelectorAll('mark.web-reader-hl');
+              const snippet = hl.text.trim().slice(0, 18);
+              for (let j = 0; j < allMarks.length; j++) {
+                if (allMarks[j].textContent?.includes(snippet)) {
+                  m = allMarks[j] as HTMLElement;
+                  break;
+                }
+              }
+            }
+            if (m) {
+              targetMark = m;
+              targetIframe = ifr;
+              break;
+            }
+          }
+        } catch {}
+      }
+
+      if (targetMark && targetIframe && manager && manager.container) {
+        const container = manager.container as HTMLElement;
+        const colWidth = manager.layout?.delta || container.offsetWidth;
+        if (colWidth > 0) {
+          // 像素级精准计算当前划线所在的分栏页码水平滚动距离
+          const targetScroll = Math.floor(targetMark.offsetLeft / colWidth) * colWidth;
+          container.scrollLeft = targetScroll;
+        }
+      }
+
+      // 3. 在目标段落正上方精准弹出微信读书笔记浮窗
       setTimeout(() => {
-        applyDomHighlight(hl);
         openToolbarForHighlight(hl);
-      }, 250);
-    }).catch((err) => {
-      console.warn('Navigation error:', err);
-    });
-  }, [applyDomHighlight, openToolbarForHighlight]);
+      }, 80);
+    }, 180);
+  }, [applyAllHighlightsAndNotes, openToolbarForHighlight]);
+
+  // 从侧边栏点击划线：跳转并唤起工具栏
+  const handleNavigateHighlight = useCallback((hl: HighlightItem) => {
+    navigateToHighlightOrNote(hl);
+  }, [navigateToHighlightOrNote]);
 
   // 从侧边栏点击笔记：跳转并精准唤起微信读书笔记浮窗
   const handleNavigateNote = useCallback((note: NoteItem) => {
-    if (!renditionRef.current || !note.cfi) return;
-    setActivePanel(null);
-    setSelectionPosition(null);
-    setActiveHighlightId(null);
-    isTurningPageRef.current = false;
-    renditionRef.current.display(note.cfi).then(() => {
-      setTimeout(() => {
-        const matchedHl: HighlightItem = highlightsRef.current.find(
-          h => h.id === (note as any).highlight_id || h.id === (note as any).highlightId || h.cfi_range === note.cfi
-        ) || {
-          id: (note as any).highlight_id || (note as any).highlightId || note.id,
-          cfi_range: note.cfi,
-          text: note.referenced_text,
-          color: 'yellow',
-          chapter: note.chapter || null,
-          percentage: note.percentage || null,
-          created_at: note.created_at,
-        };
-        applyDomHighlight(matchedHl);
-        openToolbarForHighlight(matchedHl);
-      }, 250);
-    }).catch((err) => {
-      console.warn('Navigation error:', err);
-    });
-  }, [applyDomHighlight, openToolbarForHighlight]);
+    const matchedHl: HighlightItem = highlightsRef.current.find(
+      h => h.id === (note as any).highlight_id || h.id === (note as any).highlightId || h.cfi_range === note.cfi
+    ) || {
+      id: (note as any).highlight_id || (note as any).highlightId || note.id,
+      cfi_range: note.cfi,
+      text: note.referenced_text,
+      color: 'yellow',
+      chapter: note.chapter || null,
+      percentage: note.percentage || null,
+      created_at: note.created_at,
+    };
+    navigateToHighlightOrNote(matchedHl);
+  }, [navigateToHighlightOrNote]);
 
   // 跳转到指定 CFI 或 Href
   const handleNavigateCfi = (cfi: string) => {
