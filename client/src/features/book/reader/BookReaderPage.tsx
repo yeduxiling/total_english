@@ -1167,6 +1167,7 @@ export default function BookReaderPage() {
           cfiRange={selectedCfiRange}
           position={selectionPosition}
           highlightId={activeHighlightId}
+          activeColor={highlights.find(h => h.id === activeHighlightId)?.color}
           activeNote={currentActiveNote ? {
             id: currentActiveNote.id,
             content: currentActiveNote.content,

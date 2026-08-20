@@ -456,6 +456,7 @@ export default function WebReaderPage() {
           cfiRange=""
           position={selectionPosition}
           highlightId={activeHighlightId}
+          activeColor={highlights.find(h => h.id === activeHighlightId)?.color}
           activeNote={currentActiveNote ? {
             id: currentActiveNote.id,
             content: currentActiveNote.content,
@@ -464,6 +465,7 @@ export default function WebReaderPage() {
           } : null}
           onClose={() => setSelectionPosition(null)}
           onHighlight={handleCreateHighlight}
+          onUpdateHighlightColor={(color) => handleCreateHighlight(color)}
           onDeleteHighlight={handleDeleteHighlight}
           onSaveNote={handleSaveNote}
           onUpdateNote={handleUpdateNote}

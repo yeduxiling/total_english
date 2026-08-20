@@ -21,6 +21,7 @@ interface SelectionToolbarProps {
   cfiRange?: string;
   position: SelectionPosition;
   highlightId?: string | null;
+  activeColor?: HighlightColor | null;
   activeNote?: ActiveNoteInfo | null;
   onClose: () => void;
   onHighlight: (color: HighlightColor) => void;
@@ -37,6 +38,7 @@ export default function SelectionToolbar({
   selectedText,
   position,
   highlightId,
+  activeColor,
   activeNote,
   onClose,
   onHighlight,
@@ -291,7 +293,7 @@ export default function SelectionToolbar({
               <button
                 key={c}
                 type="button"
-                className={`color-dot color-${c}`}
+                className={`color-dot color-${c} ${activeColor === c ? 'selected' : ''}`}
                 onClick={() => {
                   if (highlightId && onUpdateHighlightColor) {
                     onUpdateHighlightColor(c);
