@@ -86,8 +86,8 @@ export default function NotesSidePanel({
     : highlights.filter(h => h.color === colorFilter);
 
   return (
-    <div className="reader-side-panel-overlay">
-      <div className="reader-side-panel">
+    <div className="reader-side-panel-overlay" onClick={onClose}>
+      <div className="reader-side-panel" onClick={(e) => e.stopPropagation()}>
         {/* Panel Header */}
         <div className="panel-header">
           <h3 className="panel-title">

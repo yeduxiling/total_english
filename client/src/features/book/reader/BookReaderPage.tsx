@@ -27,16 +27,39 @@ interface BookDetails {
   total_locations: number | null;
 }
 
-// 安全获取单点起始 CFI（若传入 Range CFI，折叠并提取起点，防止 EPUB.js 底层 Range 解析导致翻页锁死）
+// 安全获取单点起始 CFI：利用 EPUB.js 官方 CFI 类的 collapse(true) 精准提取起点，彻底杜绝非法 CFI 与跳回第 1 页的问题
 function getStartCfi(cfi: string): string {
   if (!cfi) return '';
+  // 1. 优先使用 epubjs 官方标准 CFI 对象折叠
+  try {
+    const CFIConstructor = (ePub as any).CFI || (window as any).ePub?.CFI;
+    if (CFIConstructor) {
+      const cfiObj = new CFIConstructor(cfi);
+      cfiObj.collapse(true);
+      const res = cfiObj.toString();
+      if (res && res.startsWith('epubcfi(')) {
+        return res;
+      }
+    }
+  } catch {}
+
+  // 2. 严谨的标准 CFI 文本解析回退
   if (cfi.startsWith('epubcfi(') && cfi.includes(',')) {
     const inside = cfi.slice(8, -1);
-    const parts = inside.split(',');
-    if (parts.length >= 2) {
-      const base = parts[0];
-      const start = parts[1];
-      return `epubcfi(${base}${start})`;
+    const commaIdx = inside.indexOf(',');
+    if (commaIdx !== -1) {
+      const p0 = inside.substring(0, commaIdx);
+      const rest = inside.substring(commaIdx + 1);
+      const nextComma = rest.indexOf(',');
+      const p1 = nextComma !== -1 ? rest.substring(0, nextComma) : rest;
+
+      if (p0.endsWith('!')) {
+        return `epubcfi(${p0}${p1})`;
+      }
+      if (p0.includes('!') && !p0.endsWith('!')) {
+        return `epubcfi(${p0})`;
+      }
+      return `epubcfi(${p0}${p1})`;
     }
   }
   return cfi;
@@ -106,6 +129,7 @@ export default function BookReaderPage() {
 
   // 侧边栏与数据
   const [activePanel, setActivePanel] = useState<PanelType | null>(null);
+  const activePanelRef = useRef<PanelType | null>(null);
   const [toc, setToc] = useState<TocItem[]>([]);
   const [highlights, setHighlights] = useState<HighlightItem[]>([]);
   const highlightsRef = useRef<HighlightItem[]>([]);
@@ -150,7 +174,7 @@ export default function BookReaderPage() {
   const isTurningPageRef = useRef(false);
   const pendingSelectionRef = useRef<{ cfiRange: string; contents: any } | null>(null);
 
-  // 同步更新 highlightsRef 与 notesRef
+  // 同步更新 highlightsRef 与 notesRef 与 activePanelRef
   useEffect(() => {
     highlightsRef.current = highlights;
   }, [highlights]);
@@ -158,6 +182,10 @@ export default function BookReaderPage() {
   useEffect(() => {
     notesRef.current = notes;
   }, [notes]);
+
+  useEffect(() => {
+    activePanelRef.current = activePanel;
+  }, [activePanel]);
 
   // 辅助函数：打开已有划线的工具栏（优先从可见 iframe 的 DOM mark 节点获取高精细屏幕坐标）
   const openToolbarForHighlight = useCallback((hl: HighlightItem, e?: MouseEvent) => {
@@ -185,7 +213,17 @@ export default function BookReaderPage() {
       try {
         const doc = ifr.contentDocument;
         if (doc) {
-          const m = doc.querySelector(`mark[data-highlight-id="${hl.id}"]`) as HTMLElement | null;
+          let m = doc.querySelector(`mark[data-highlight-id="${hl.id}"]`) as HTMLElement | null;
+          if (!m && hl.text) {
+            const allMarks = doc.querySelectorAll('mark.web-reader-hl');
+            const snippet = hl.text.trim().slice(0, 18);
+            for (let j = 0; j < allMarks.length; j++) {
+              if (allMarks[j].textContent?.includes(snippet)) {
+                m = allMarks[j] as HTMLElement;
+                break;
+              }
+            }
+          }
           if (m) {
             matchedMark = m;
             activeIframe = ifr;
@@ -872,8 +910,12 @@ export default function BookReaderPage() {
             contents.window.addEventListener('mouseup', handleMouseUp);
           }
 
-          // 点击空白处取消浮层（若点击的是已有划线区域则唤起对应划线工具栏）
+          // 点击空白处取消浮层与关闭侧边栏（若点击的是已有划线区域则唤起对应划线工具栏）
           contents.document.addEventListener('click', (e: MouseEvent) => {
+            if (activePanelRef.current !== null) {
+              setActivePanel(null);
+            }
+
             if (isHighlightClickedRef.current) return;
 
             // 检查点击位置是否落入已有高亮矩形（处理文字覆盖 SVG 导致的穿透点击）
