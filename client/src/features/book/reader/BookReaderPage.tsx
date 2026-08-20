@@ -27,6 +27,21 @@ interface BookDetails {
   total_locations: number | null;
 }
 
+// 安全获取单点起始 CFI（若传入 Range CFI，折叠并提取起点，防止 EPUB.js 底层 Range 解析导致翻页锁死）
+function getStartCfi(cfi: string): string {
+  if (!cfi) return '';
+  if (cfi.startsWith('epubcfi(') && cfi.includes(',')) {
+    const inside = cfi.slice(8, -1);
+    const parts = inside.split(',');
+    if (parts.length >= 2) {
+      const base = parts[0];
+      const start = parts[1];
+      return `epubcfi(${base}${start})`;
+    }
+  }
+  return cfi;
+}
+
 // 高精细抗锯齿矢量阅读进度饼图组件（适度放大版）
 function ReadingProgressIcon({ percentage }: { percentage: number }) {
   const pct = Math.max(0, Math.min(1, percentage || 0));
@@ -144,7 +159,7 @@ export default function BookReaderPage() {
     notesRef.current = notes;
   }, [notes]);
 
-  // 辅助函数：打开已有划线的工具栏
+  // 辅助函数：打开已有划线的工具栏（优先从可见 iframe 的 DOM mark 节点获取高精细屏幕坐标）
   const openToolbarForHighlight = useCallback((hl: HighlightItem, e?: MouseEvent) => {
     if (e) {
       e.stopPropagation();
@@ -159,62 +174,95 @@ export default function BookReaderPage() {
     let targetTop = 0;
     let targetBottom = 0;
 
-    // 1. 优先通过 rendition.getRange 精准获取该划线的高精细 DOM Range
-    try {
-      const range = renditionRef.current?.getRange(hl.cfi_range);
-      if (range) {
-        const doc = range.startContainer?.ownerDocument || range.commonAncestorContainer?.ownerDocument;
-        const iframes = viewerRef.current?.querySelectorAll('iframe') || [];
-        let activeIframe: HTMLElement | null = null;
+    const iframes = viewerRef.current?.querySelectorAll('iframe') || [];
 
-        if (doc?.defaultView?.frameElement) {
-          activeIframe = doc.defaultView.frameElement as HTMLElement;
-        } else if (doc) {
-          for (let i = 0; i < iframes.length; i++) {
-            const ifr = iframes[i] as HTMLIFrameElement;
-            try {
-              if (ifr.contentDocument === doc || ifr.contentWindow === doc.defaultView) {
-                activeIframe = ifr;
-                break;
-              }
-            } catch {}
+    // 1. 优先在可见 iframe 中查找匹配的 mark 元素
+    let matchedMark: HTMLElement | null = null;
+    let activeIframe: HTMLElement | null = null;
+
+    for (let i = 0; i < iframes.length; i++) {
+      const ifr = iframes[i] as HTMLIFrameElement;
+      try {
+        const doc = ifr.contentDocument;
+        if (doc) {
+          const m = doc.querySelector(`mark[data-highlight-id="${hl.id}"]`) as HTMLElement | null;
+          if (m) {
+            matchedMark = m;
+            activeIframe = ifr;
+            break;
           }
         }
+      } catch {}
+    }
 
-        const iframeRect = activeIframe
-          ? activeIframe.getBoundingClientRect()
-          : (viewerRef.current?.getBoundingClientRect() || { top: 0, left: 0 });
-        const rect = range.getBoundingClientRect();
-
+    if (matchedMark && activeIframe) {
+      const iframeRect = activeIframe.getBoundingClientRect();
+      const rect = matchedMark.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) {
         posX = iframeRect.left + rect.left + rect.width / 2;
         targetTop = iframeRect.top + rect.top;
         targetBottom = iframeRect.top + rect.bottom;
       }
-    } catch {}
+    }
 
-    // 2. 如果 getRange 未能获取，回退到遍历匹配真实 iframe
+    // 2. 若未匹配到 mark，尝试通过 rendition.getRange 精准获取
+    if (!posX && hl.cfi_range) {
+      try {
+        const range = renditionRef.current?.getRange(hl.cfi_range);
+        if (range) {
+          const doc = range.startContainer?.ownerDocument || range.commonAncestorContainer?.ownerDocument;
+          let ifrEl: HTMLElement | null = null;
+
+          if (doc?.defaultView?.frameElement) {
+            ifrEl = doc.defaultView.frameElement as HTMLElement;
+          } else if (doc) {
+            for (let i = 0; i < iframes.length; i++) {
+              const ifr = iframes[i] as HTMLIFrameElement;
+              try {
+                if (ifr.contentDocument === doc || ifr.contentWindow === doc.defaultView) {
+                  ifrEl = ifr;
+                  break;
+                }
+              } catch {}
+            }
+          }
+
+          const iframeRect = ifrEl
+            ? ifrEl.getBoundingClientRect()
+            : (viewerRef.current?.getBoundingClientRect() || { top: 0, left: 0 });
+          const rect = range.getBoundingClientRect();
+
+          if (rect.width > 0 || rect.height > 0) {
+            posX = iframeRect.left + rect.left + rect.width / 2;
+            targetTop = iframeRect.top + rect.top;
+            targetBottom = iframeRect.top + rect.bottom;
+          }
+        }
+      } catch {}
+    }
+
+    // 3. 如果仍未获取，回退到遍历匹配事件目标
     if (!posX && e?.target) {
       const targetEl = e.target as Element;
       const doc = targetEl.ownerDocument;
-      const iframes = viewerRef.current?.querySelectorAll('iframe') || [];
-      let activeIframe: HTMLElement | null = null;
+      let ifrEl: HTMLElement | null = null;
 
       if (doc?.defaultView?.frameElement) {
-        activeIframe = doc.defaultView.frameElement as HTMLElement;
+        ifrEl = doc.defaultView.frameElement as HTMLElement;
       } else if (doc) {
         for (let i = 0; i < iframes.length; i++) {
           const ifr = iframes[i] as HTMLIFrameElement;
           try {
             if (ifr.contentDocument === doc || ifr.contentWindow === doc.defaultView) {
-              activeIframe = ifr;
+              ifrEl = ifr;
               break;
             }
           } catch {}
         }
       }
 
-      const iframeRect = activeIframe
-        ? activeIframe.getBoundingClientRect()
+      const iframeRect = ifrEl
+        ? ifrEl.getBoundingClientRect()
         : (viewerRef.current?.getBoundingClientRect() || { top: 0, left: 0 });
       const targetRect = targetEl.getBoundingClientRect();
 
@@ -231,10 +279,12 @@ export default function BookReaderPage() {
     setSelectedText(hl.text);
     setSelectedCfiRange(hl.cfi_range);
     setActiveHighlightId(hl.id);
-    setSelectionPosition({ x: posX, y: posY, placement });
+    if (posX > 0) {
+      setSelectionPosition({ x: posX, y: posY, placement });
+    }
   }, []);
 
-  // 辅助函数：将 CFI 对应的 DOM Range 用真正的 mark 标签高亮，若有关联 Note 则挂载 💭 气泡徽章
+  // 辅助函数：将 CFI 对应的 DOM Range 用真正的 mark 标签高亮，若有关联 Note 则在段首/文字前挂载 💭 想法图标
   const applyDomHighlight = useCallback((hl: HighlightItem) => {
     if (!renditionRef.current) return;
     try {
@@ -249,7 +299,7 @@ export default function BookReaderPage() {
         n => (n as any).highlight_id === hl.id || (n as any).highlightId === hl.id || n.cfi === hl.cfi_range || (n.referenced_text && n.referenced_text.trim() === hl.text?.trim())
       );
 
-      // 若已存在对应的 mark 标签，更新颜色类名并确保气泡存在
+      // 若已存在对应的 mark 标签，更新颜色类名并确保段首气泡存在
       const existingMark = doc.querySelector(`mark[data-highlight-id="${hl.id}"]`);
       if (existingMark) {
         existingMark.className = `web-reader-hl hl-${hl.color || 'yellow'}`;
@@ -261,7 +311,8 @@ export default function BookReaderPage() {
           badge.addEventListener('click', (e) => {
             openToolbarForHighlight(hl, e);
           });
-          existingMark.appendChild(badge);
+          // 放在标注内容最前面
+          existingMark.insertBefore(badge, existingMark.firstChild);
         } else if (!hasNote) {
           const oldBadge = existingMark.querySelector('.wechat-note-indicator-badge');
           if (oldBadge) oldBadge.remove();
@@ -285,7 +336,7 @@ export default function BookReaderPage() {
         range.insertNode(mark);
       }
 
-      // 挂载 💭 想法气泡徽章
+      // 挂载 💭 想法图标：放在标注内容的最前面
       if (hasNote && !mark.querySelector('.wechat-note-indicator-badge')) {
         const badge = doc.createElement('span');
         badge.className = 'wechat-note-indicator-badge';
@@ -294,7 +345,7 @@ export default function BookReaderPage() {
         badge.addEventListener('click', (e) => {
           openToolbarForHighlight(hl, e);
         });
-        mark.appendChild(badge);
+        mark.insertBefore(badge, mark.firstChild);
       }
     } catch (err) {
       console.warn('Failed to apply DOM highlight:', err);
@@ -704,31 +755,27 @@ export default function BookReaderPage() {
               }
               .wechat-note-indicator-badge,
               mark.web-reader-hl .wechat-note-indicator-badge {
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                font-size: 13px !important;
+                display: inline-block !important;
+                font-size: 14px !important;
                 line-height: 1 !important;
-                margin-left: 5px !important;
-                margin-right: 2px !important;
-                vertical-align: 1px !important;
+                margin-right: 4px !important;
+                margin-left: 0 !important;
+                vertical-align: 0px !important;
                 cursor: pointer !important;
                 pointer-events: auto !important;
-                background: rgba(99, 102, 241, 0.28) !important;
-                border: 1px solid rgba(165, 180, 252, 0.5) !important;
-                border-radius: 6px !important;
-                padding: 1px 4px !important;
-                box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35) !important;
-                transition: transform 0.15s ease, background 0.15s ease !important;
+                background: transparent !important;
+                border: none !important;
+                box-shadow: none !important;
+                padding: 0 !important;
+                transition: transform 0.15s ease, opacity 0.15s ease !important;
                 user-select: none !important;
+                opacity: 0.9 !important;
                 text-shadow: none !important;
               }
               .wechat-note-indicator-badge:hover,
               mark.web-reader-hl .wechat-note-indicator-badge:hover {
-                transform: scale(1.25) !important;
-                background: rgba(99, 102, 241, 0.55) !important;
-                border-color: #818cf8 !important;
-                box-shadow: 0 0 8px rgba(129, 140, 248, 0.7) !important;
+                transform: scale(1.3) !important;
+                opacity: 1 !important;
               }
             `;
             contents.document.head?.appendChild(styleEl);
@@ -1144,11 +1191,17 @@ export default function BookReaderPage() {
   const handleNavigateHighlight = useCallback((hl: HighlightItem) => {
     if (!renditionRef.current || !hl.cfi_range) return;
     setActivePanel(null);
-    renditionRef.current.display(hl.cfi_range).then(() => {
+    setSelectionPosition(null);
+    setActiveHighlightId(null);
+    isTurningPageRef.current = false;
+    const targetCfi = getStartCfi(hl.cfi_range);
+    renditionRef.current.display(targetCfi).then(() => {
       setTimeout(() => {
         applyDomHighlight(hl);
         openToolbarForHighlight(hl);
-      }, 160);
+      }, 200);
+    }).catch((err) => {
+      console.warn('Navigation error:', err);
     });
   }, [applyDomHighlight, openToolbarForHighlight]);
 
@@ -1156,7 +1209,11 @@ export default function BookReaderPage() {
   const handleNavigateNote = useCallback((note: NoteItem) => {
     if (!renditionRef.current || !note.cfi) return;
     setActivePanel(null);
-    renditionRef.current.display(note.cfi).then(() => {
+    setSelectionPosition(null);
+    setActiveHighlightId(null);
+    isTurningPageRef.current = false;
+    const targetCfi = getStartCfi(note.cfi);
+    renditionRef.current.display(targetCfi).then(() => {
       setTimeout(() => {
         const matchedHl: HighlightItem = highlightsRef.current.find(
           h => h.id === (note as any).highlight_id || h.id === (note as any).highlightId || h.cfi_range === note.cfi
@@ -1171,7 +1228,9 @@ export default function BookReaderPage() {
         };
         applyDomHighlight(matchedHl);
         openToolbarForHighlight(matchedHl);
-      }, 160);
+      }, 200);
+    }).catch((err) => {
+      console.warn('Navigation error:', err);
     });
   }, [applyDomHighlight, openToolbarForHighlight]);
 
@@ -1179,12 +1238,15 @@ export default function BookReaderPage() {
   const handleNavigateCfi = (cfi: string) => {
     setSelectionPosition(null);
     setActiveHighlightId(null);
-    renditionRef.current?.display(cfi);
+    isTurningPageRef.current = false;
+    const target = getStartCfi(cfi);
+    renditionRef.current?.display(target);
   };
 
   const handleNavigateHref = (href: string) => {
     setSelectionPosition(null);
     setActiveHighlightId(null);
+    isTurningPageRef.current = false;
     renditionRef.current?.display(href);
   };
 

@@ -118,7 +118,7 @@ function applyHighlightsToHtml(rawHtml: string, highlights: WebHighlight[], note
             badge.className = 'wechat-note-indicator-badge';
             badge.textContent = '💭';
             badge.title = 'View note';
-            mark.appendChild(badge);
+            mark.insertBefore(badge, mark.firstChild);
           }
 
           const frag = doc.createDocumentFragment();
