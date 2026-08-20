@@ -284,101 +284,47 @@ export default function BookReaderPage() {
     }
   }, []);
 
-  // 辅助函数：将 CFI 对应的 DOM Range 用真正的 mark 标签高亮，若有关联 Note 则在段首/文字前挂载 💭 想法图标
+  // 辅助函数：使用 EPUB.js 原生 annotations 系统进行非破坏性高亮渲染
   const applyDomHighlight = useCallback((hl: HighlightItem) => {
-    if (!renditionRef.current) return;
+    if (!renditionRef.current || !hl.cfi_range) return;
     try {
-      const range = renditionRef.current.getRange(hl.cfi_range);
-      if (!range) return;
+      const rendition = renditionRef.current;
+      rendition.annotations.remove(hl.cfi_range, 'highlight');
 
-      const doc = range.startContainer?.ownerDocument || range.commonAncestorContainer?.ownerDocument;
-      if (!doc) return;
+      const colorMap: Record<string, string> = {
+        yellow: 'rgba(250, 204, 21, 0.35)',
+        green: 'rgba(74, 222, 128, 0.35)',
+        blue: 'rgba(96, 165, 250, 0.35)',
+        pink: 'rgba(244, 114, 182, 0.35)',
+        purple: 'rgba(192, 132, 252, 0.35)',
+      };
+      const fillColor = colorMap[hl.color || 'yellow'] || colorMap.yellow;
 
-      // 检查当前划线/CFI 是否关联了 Note
-      const hasNote = notesRef.current.some(
-        n => (n as any).highlight_id === hl.id || (n as any).highlightId === hl.id || n.cfi === hl.cfi_range || (n.referenced_text && n.referenced_text.trim() === hl.text?.trim())
-      );
-
-      // 若已存在对应的 mark 标签，更新颜色类名并确保段首气泡存在
-      const existingMark = doc.querySelector(`mark[data-highlight-id="${hl.id}"]`);
-      if (existingMark) {
-        existingMark.className = `web-reader-hl hl-${hl.color || 'yellow'}`;
-        if (hasNote && !existingMark.querySelector('.wechat-note-indicator-badge')) {
-          const badge = doc.createElement('span');
-          badge.className = 'wechat-note-indicator-badge';
-          badge.textContent = '💭';
-          badge.title = 'View note';
-          badge.addEventListener('click', (e) => {
-            openToolbarForHighlight(hl, e);
-          });
-          // 放在标注内容最前面
-          existingMark.insertBefore(badge, existingMark.firstChild);
-        } else if (!hasNote) {
-          const oldBadge = existingMark.querySelector('.wechat-note-indicator-badge');
-          if (oldBadge) oldBadge.remove();
-        }
-        return;
-      }
-
-      const mark = doc.createElement('mark');
-      mark.className = `web-reader-hl hl-${hl.color || 'yellow'}`;
-      mark.dataset.highlightId = hl.id;
-      mark.addEventListener('click', (e) => {
-        openToolbarForHighlight(hl, e);
-      });
-
-      try {
-        range.surroundContents(mark);
-      } catch {
-        // 跨节点安全提取
-        const fragment = range.extractContents();
-        mark.appendChild(fragment);
-        range.insertNode(mark);
-      }
-
-      // 挂载 💭 想法图标：放在标注内容的最前面
-      if (hasNote && !mark.querySelector('.wechat-note-indicator-badge')) {
-        const badge = doc.createElement('span');
-        badge.className = 'wechat-note-indicator-badge';
-        badge.textContent = '💭';
-        badge.title = 'View note';
-        badge.addEventListener('click', (e) => {
+      rendition.annotations.add(
+        'highlight',
+        hl.cfi_range,
+        { id: hl.id },
+        (e: MouseEvent) => {
           openToolbarForHighlight(hl, e);
-        });
-        mark.insertBefore(badge, mark.firstChild);
-      }
+        },
+        `epubjs-hl hl-${hl.color || 'yellow'}`,
+        {
+          fill: fillColor,
+          'fill-opacity': '0.35',
+          'mix-blend-mode': 'screen',
+        }
+      );
     } catch (err) {
-      console.warn('Failed to apply DOM highlight:', err);
+      console.warn('Failed to add annotation highlight:', err);
     }
   }, [openToolbarForHighlight]);
 
-  // 全量挂载高亮划线与想法笔记到当前页面 DOM
+  // 全量挂载高亮划线与想法笔记
   const applyAllHighlightsAndNotes = useCallback(() => {
     if (!renditionRef.current) return;
-    // 1. 挂载所有划线
     if (highlightsRef.current && highlightsRef.current.length > 0) {
       highlightsRef.current.forEach((hl) => {
         applyDomHighlight(hl);
-      });
-    }
-    // 2. 补齐所有笔记对应的高亮划线与 💭 气泡（防止因单独存 note 导致的正文不高亮）
-    if (notesRef.current && notesRef.current.length > 0) {
-      notesRef.current.forEach((nt) => {
-        if (!nt.cfi) return;
-        const matchedHl = highlightsRef.current.find(
-          h => h.id === (nt as any).highlight_id || h.id === (nt as any).highlightId || h.cfi_range === nt.cfi
-        );
-        if (!matchedHl) {
-          applyDomHighlight({
-            id: (nt as any).highlight_id || (nt as any).highlightId || nt.id,
-            cfi_range: nt.cfi,
-            text: nt.referenced_text,
-            color: 'yellow',
-            chapter: nt.chapter || null,
-            percentage: nt.percentage || null,
-            created_at: nt.created_at,
-          });
-        }
       });
     }
   }, [applyDomHighlight]);
@@ -1091,22 +1037,13 @@ export default function BookReaderPage() {
   // 删除划线
   const handleDeleteHighlight = async (highlightId: string) => {
     try {
+      const targetHl = highlights.find(h => h.id === highlightId);
+      if (targetHl && renditionRef.current) {
+        renditionRef.current.annotations.remove(targetHl.cfi_range, 'highlight');
+      }
+
       await safeFetchJson(`/api/books/highlights/${highlightId}`, { method: 'DELETE' });
       setHighlights(prev => prev.filter(h => h.id !== highlightId));
-
-      // 从 DOM 中还原文本并移除 mark 标签
-      const iframes = viewerRef.current?.querySelectorAll('iframe') || [];
-      iframes.forEach((ifr) => {
-        const doc = ifr.contentDocument;
-        if (!doc) return;
-        const mark = doc.querySelector(`mark[data-highlight-id="${highlightId}"]`);
-        if (mark && mark.parentNode) {
-          while (mark.firstChild) {
-            mark.parentNode.insertBefore(mark.firstChild, mark);
-          }
-          mark.parentNode.removeChild(mark);
-        }
-      });
       setSelectionPosition(null);
     } catch (e) {
       console.error('Failed to delete highlight:', e);
@@ -1219,12 +1156,21 @@ function toSingleCfi(cfi: string): string {
 
     const rendition = renditionRef.current;
     const targetCfi = toSingleCfi(hl.cfi_range);
+    const manager = (rendition as any)?.manager;
+
+    console.log('%c[READER-NAV] ==================== 触发跳转 ====================', 'color: #38bdf8; font-weight: bold; font-size: 14px;');
+    console.log('[READER-NAV] 1. 目标文本:', hl.text?.slice(0, 60));
+    console.log('[READER-NAV] 2. 原始 CFI:', hl.cfi_range);
+    console.log('[READER-NAV] 3. 转换后单点 CFI:', targetCfi);
+    console.log('[READER-NAV] 4. 跳转前 scrollLeft:', manager?.container?.scrollLeft);
 
     try {
-      // 1. 传入标准的单点 CFI，EPUB.js 原生将准确翻到对应页码
-      await rendition.display(targetCfi);
+      const displayResult = await rendition.display(targetCfi);
+      console.log('[READER-NAV] 5. display() 执行完毕, 返回:', displayResult);
+      console.log('[READER-NAV] 6. 跳转后 scrollLeft:', manager?.container?.scrollLeft);
+      console.log('[READER-NAV] 7. 当前页面实际 Location:', rendition.currentLocation());
     } catch (err) {
-      console.warn('rendition.display error:', err);
+      console.error('[READER-NAV] display() 执行报错:', err);
     }
 
     // 2. 等待 DOM 挂载就绪后，在目标划线上方弹出微信读书笔记浮窗
