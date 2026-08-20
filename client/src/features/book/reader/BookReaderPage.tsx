@@ -1191,6 +1191,24 @@ export default function BookReaderPage() {
     }
   };
 
+// 将包含逗号的 Range CFI 转换为标准合法的单点起始 CFI（Step CFI）
+// 彻底解决 EPUB.js 在分栏多列模式下因 Range CFI 无法解析导致 scrollLeft 滚回 0 的问题
+function toSingleCfi(cfi: string): string {
+  if (!cfi) return '';
+  if (cfi.startsWith('epubcfi(') && cfi.endsWith(')') && cfi.includes(',')) {
+    const content = cfi.slice(8, -1);
+    const parts = content.split(',');
+    if (parts.length >= 2) {
+      const base = parts[0];
+      const start = parts[1];
+      const cleanBase = base.endsWith('/') ? base.slice(0, -1) : base;
+      const cleanStart = start.startsWith('/') ? start : `/${start}`;
+      return `epubcfi(${cleanBase}${cleanStart})`;
+    }
+  }
+  return cfi;
+}
+
   // 统一的划线与笔记高精度分栏跳转定位函数
   const navigateToHighlightOrNote = useCallback(async (hl: HighlightItem) => {
     if (!renditionRef.current || !hl.cfi_range) return;
@@ -1200,91 +1218,20 @@ export default function BookReaderPage() {
     isTurningPageRef.current = false;
 
     const rendition = renditionRef.current;
-    const manager = (rendition as any)?.manager;
+    const targetCfi = toSingleCfi(hl.cfi_range);
 
     try {
-      // 1. 先调用 display 确保加载到正确的章节（如果是不同章节会触发渲染）
-      await rendition.display(hl.cfi_range);
+      // 1. 传入标准的单点 CFI，EPUB.js 原生将准确翻到对应页码
+      await rendition.display(targetCfi);
     } catch (err) {
       console.warn('rendition.display error:', err);
     }
 
-    // 2. 等待章节 DOM 完全渲染，再进行精确滚动定位
+    // 2. 等待 DOM 挂载就绪后，在目标划线上方弹出微信读书笔记浮窗
     setTimeout(() => {
       applyAllHighlightsAndNotes();
-
-      if (!manager || !manager.container) return;
-      const container = manager.container as HTMLElement;
-      const pageWidth = manager.layout?.delta || container.offsetWidth;
-      if (pageWidth <= 0) return;
-
-      let scrolled = false;
-
-      // 方法A: 使用 rendition.getRange(cfi) 获取 CFI 对应的原生 DOM Range
-      // 然后通过 Range 所在 iframe body 的 scrollWidth 与 Range 的位置计算目标页码
-      try {
-        const range = rendition.getRange(hl.cfi_range);
-        if (range) {
-          const rangeDoc = range.startContainer?.ownerDocument;
-          if (rangeDoc) {
-            // 找到 Range 所在的 iframe
-            const iframes = viewerRef.current?.querySelectorAll('iframe') || [];
-            for (let i = 0; i < iframes.length; i++) {
-              const ifr = iframes[i] as HTMLIFrameElement;
-              try {
-                if (ifr.contentDocument === rangeDoc) {
-                  // 先把 container.scrollLeft 重置到 0 以获得可靠的 rect.left 基准
-                  container.scrollLeft = 0;
-
-                  // 等 1 帧让 repaint 生效
-                  requestAnimationFrame(() => {
-                    const rects = range.getClientRects();
-                    const rect = rects.length > 0 ? rects[0] : range.getBoundingClientRect();
-                    if (rect && rect.width > 0) {
-                      // rect.left 是元素在 iframe 视口中的绝对视觉位置（scrollLeft=0 时即为绝对位置）
-                      const targetScroll = Math.floor(rect.left / pageWidth) * pageWidth;
-                      container.scrollLeft = Math.max(0, targetScroll);
-                    }
-
-                    // 在定位完成后弹出浮窗
-                    setTimeout(() => openToolbarForHighlight(hl), 120);
-                  });
-                  scrolled = true;
-                  break;
-                }
-              } catch {}
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('getRange fallback:', err);
-      }
-
-      // 方法B 回退: 通过 view 的 locationOf 内部 API
-      if (!scrolled) {
-        try {
-          const views = manager.views;
-          if (views && views._views && views._views.length > 0) {
-            for (let i = 0; i < views._views.length; i++) {
-              const view = views._views[i];
-              if (view && view.locationOf) {
-                try {
-                  const pos = view.locationOf(hl.cfi_range);
-                  if (pos && typeof pos.left === 'number' && pos.left > 0) {
-                    const targetScroll = Math.floor(pos.left / pageWidth) * pageWidth;
-                    container.scrollLeft = Math.max(0, targetScroll);
-                    scrolled = true;
-                    break;
-                  }
-                } catch {}
-              }
-            }
-          }
-        } catch {}
-
-        setTimeout(() => openToolbarForHighlight(hl), 120);
-      }
-    }, 250);
+      openToolbarForHighlight(hl);
+    }, 180);
   }, [applyAllHighlightsAndNotes, openToolbarForHighlight]);
 
   // 从侧边栏点击划线：跳转并唤起工具栏
