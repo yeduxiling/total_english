@@ -11,79 +11,152 @@
 }
 
 @keyframes toolbarFadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from { opacity: 0; transform: translate(-50%, var(--anim-offset-start, 0)) scale(0.96); }
+  to { opacity: 1; transform: translate(-50%, var(--anim-offset-end, 0)) scale(1); }
 }
 
-/* 默认 / 正上方显示：向上位移 100% 自身高度 + 10px 间距，绝对不压在文字上 */
+/* 默认 / 正上方显示：向上位移 100% 自身高度 + 12px 间距，绝对不压在文字上 */
 .selection-toolbar-overlay.placement-top {
+  --anim-offset-start: calc(-100% + 6px);
+  --anim-offset-end: -100%;
   transform: translate(-50%, -100%) !important;
-  margin-top: -10px !important;
+  margin-top: -12px !important;
 }
 
-/* 页面最上方内容翻转至正下方显示：向下位移 + 10px 间距 */
+/* 页面最上方内容翻转至正下方显示：向下位移 + 12px 间距 */
 .selection-toolbar-overlay.placement-bottom {
+  --anim-offset-start: -6px;
+  --anim-offset-end: 0;
   transform: translate(-50%, 0) !important;
-  margin-top: 10px !important;
+  margin-top: 12px !important;
 }
 
+/* 微信读书风格外层卡片容器 */
+.selection-toolbar-container {
+  display: flex;
+  flex-direction: column;
+  background: #1e202c;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 18px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+  backdrop-filter: blur(20px);
+  min-width: 320px;
+  max-width: 420px;
+  transition: all 0.2s ease;
+}
+
+/* 当只是普通划线/工具栏（无笔记且非编辑态）时紧凑展示 */
+.selection-toolbar-overlay:not(.has-note-card) .selection-toolbar-container {
+  min-width: auto;
+  border-radius: 26px;
+}
+
+/* 微信读书风格顶部标题栏 */
+.selection-toolbar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.toolbar-header-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #e2e8f0;
+  letter-spacing: 0.2px;
+}
+
+.header-icon {
+  font-size: 15px;
+}
+
+.toolbar-close-btn {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 14px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.toolbar-close-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+/* 核心工具栏水平按钮组 */
 .selection-toolbar {
   display: flex;
   align-items: center;
-  background: #232638;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 24px;
-  padding: 4px 8px;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.65);
-  gap: 4px;
-  backdrop-filter: blur(14px);
+  justify-content: center;
+  padding: 6px 8px;
+  gap: 2px;
 }
 
 .toolbar-btn {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 4px;
   background: transparent;
   border: none;
   color: #cbd5e1;
-  font-size: 13px;
+  font-size: 11.5px;
   font-weight: 500;
-  padding: 6px 12px;
-  border-radius: 16px;
+  padding: 8px 12px;
+  min-width: 54px;
+  border-radius: 12px;
   cursor: pointer;
   transition: all 0.15s ease;
   white-space: nowrap;
 }
 
 .toolbar-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.1);
   color: #ffffff;
 }
 
 .toolbar-btn.btn-danger-hover:hover {
-  background: rgba(239, 68, 68, 0.25);
+  background: rgba(239, 68, 68, 0.2);
   color: #f87171;
 }
 
 .toolbar-btn.active {
-  background: var(--reader-accent);
-  color: #ffffff;
+  background: rgba(99, 102, 241, 0.35);
+  color: #818cf8;
+  font-weight: 600;
 }
 
 .toolbar-icon {
-  font-size: 14px;
+  font-size: 16px;
+  line-height: 1;
 }
 
-/* 颜色选择器二级菜单 */
+.toolbar-label {
+  line-height: 1;
+}
+
+/* 颜色选择器菜单 */
 .color-picker-menu {
   display: flex;
   align-items: center;
-  gap: 10px;
-  background: #232638;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 20px;
-  padding: 6px 14px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  justify-content: center;
+  gap: 12px;
+  background: rgba(0, 0, 0, 0.25);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 8px 14px;
   animation: toolbarFadeIn 0.15s ease forwards;
 }
 
@@ -97,7 +170,7 @@
 }
 
 .color-dot:hover {
-  transform: scale(1.2);
+  transform: scale(1.22);
   border-color: #ffffff;
 }
 
@@ -111,13 +184,9 @@
 .lookup-submenu {
   display: flex;
   flex-direction: column;
-  background: #232638;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.25);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
   padding: 6px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.65);
-  min-width: 230px;
-  animation: toolbarFadeIn 0.15s ease forwards;
   gap: 4px;
 }
 
@@ -128,7 +197,7 @@
   background: transparent;
   border: none;
   color: #e2e8f0;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border-radius: 8px;
   text-align: left;
   cursor: pointer;
@@ -159,3 +228,212 @@
   font-size: 11px;
   color: #94a3b8;
 }
+
+/* ==================== 微信读书风格笔记卡片 ==================== */
+.wechat-note-card {
+  background: #272a3b;
+  margin: 8px 10px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* 展示态作者行 */
+.wechat-note-author-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wechat-note-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6366f1, #a855f7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+}
+
+.avatar-emoji {
+  font-size: 15px;
+}
+
+.wechat-note-author-info {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.author-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f1f5f9;
+}
+
+.note-time {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.wechat-note-badge {
+  background: rgba(255, 255, 255, 0.09);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+/* 笔记正文 */
+.wechat-note-body {
+  padding: 2px 0 4px;
+}
+
+.wechat-note-content-text {
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: #f8fafc;
+  margin: 0;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+/* 卡片底部操作栏 */
+.wechat-note-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.wechat-footer-action-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: #94a3b8;
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.wechat-footer-action-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+}
+
+.wechat-footer-action-btn.btn-delete:hover {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+}
+
+.wechat-footer-action-btn.btn-edit:hover {
+  background: rgba(99, 102, 241, 0.2);
+  color: #818cf8;
+}
+
+.action-icon {
+  font-size: 13px;
+}
+
+/* ==================== 编辑输入态 ==================== */
+.wechat-note-input-wrap {
+  width: 100%;
+}
+
+.wechat-note-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(15, 17, 26, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 10px 12px;
+  color: #f8fafc;
+  font-size: 13.5px;
+  line-height: 1.5;
+  outline: none;
+  resize: vertical;
+  min-height: 68px;
+  max-height: 180px;
+  font-family: inherit;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.wechat-note-textarea:focus {
+  border-color: #6366f1;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25);
+}
+
+.wechat-note-textarea::placeholder {
+  color: #64748b;
+  font-size: 12.5px;
+}
+
+.wechat-note-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+
+.wechat-note-shortcut-hint {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.wechat-note-btns-right {
+  display: flex;
+  gap: 8px;
+}
+
+.wechat-btn-cancel {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: #94a3b8;
+  padding: 5px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.wechat-btn-cancel:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.wechat-btn-save {
+  background: #6366f1;
+  border: none;
+  color: #ffffff;
+  padding: 5px 14px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.wechat-btn-save:hover:not(:disabled) {
+  background: #4f46e5;
+}
+
+.wechat-btn-save:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+

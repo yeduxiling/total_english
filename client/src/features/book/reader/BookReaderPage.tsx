@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import ePub, { type Book as EpubBook, type Rendition } from 'epubjs';
 import { safeFetchJson } from '../../../utils/api.js';
@@ -13,7 +13,6 @@ import NotesSidePanel, {
   type BookmarkItem,
   type NoteItem,
 } from './NotesSidePanel.js';
-import WriteNoteModal from './WriteNoteModal.js';
 import LookupPanel from './LookupPanel.js';
 import SentenceAnalysisPanel from './SentenceAnalysisPanel.js';
 import './ReaderTheme.css';
@@ -106,8 +105,24 @@ export default function BookReaderPage() {
   const [activeHighlightId, setActiveHighlightId] = useState<string | null>(null);
   const [selectionPosition, setSelectionPosition] = useState<SelectionPosition | null>(null);
 
+  // 查找当前划线或选区关联的 Note
+  const currentActiveNote = useMemo(() => {
+    if (activeHighlightId) {
+      const byHl = notes.find(n => (n as any).highlight_id === activeHighlightId || (n as any).highlightId === activeHighlightId);
+      if (byHl) return byHl;
+    }
+    if (selectedCfiRange) {
+      const byCfi = notes.find(n => n.cfi === selectedCfiRange);
+      if (byCfi) return byCfi;
+    }
+    if (selectedText) {
+      const byText = notes.find(n => n.referenced_text?.trim() === selectedText.trim());
+      if (byText) return byText;
+    }
+    return null;
+  }, [notes, activeHighlightId, selectedCfiRange, selectedText]);
+
   // 弹窗状态
-  const [showNoteModal, setShowNoteModal] = useState(false);
   const [showLookupModal, setShowLookupModal] = useState(false);
   const [showAnalysisModal, setShowAnalysisModal] = useState(false);
 
@@ -842,7 +857,7 @@ export default function BookReaderPage() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // 弹窗开启时不触发键盘翻页
-      if (showNoteModal || showLookupModal || showAnalysisModal || activePanel) return;
+      if (showLookupModal || showAnalysisModal || activePanel) return;
       if (e.repeat) return; // 严格过滤操作系统长按连发
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -854,7 +869,7 @@ export default function BookReaderPage() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showNoteModal, showLookupModal, showAnalysisModal, activePanel, handlePrevPage, handleNextPage]);
+  }, [showLookupModal, showAnalysisModal, activePanel, handlePrevPage, handleNextPage]);
 
   // 书签状态计算
   useEffect(() => {
@@ -976,38 +991,36 @@ export default function BookReaderPage() {
 
   // 保存笔记想法
   const handleSaveNote = async (content: string) => {
-    if (!bookId || !selectedCfiRange || !selectedText) return;
+    if (!bookId || !selectedText) return;
 
     try {
-      // 1. 同时创建黄色划线
-      const hl = await safeFetchJson<HighlightItem>(`/api/books/${bookId}/highlights`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          cfiRange: selectedCfiRange,
-          text: selectedText,
-          color: 'yellow',
-          chapter: currentChapter || null,
-          percentage: currentPercentage,
-        }),
-      });
-      setHighlights(prev => [hl, ...prev]);
-      renditionRef.current?.annotations.add(
-        'highlight',
-        selectedCfiRange,
-        {},
-        () => {},
-        'reader-highlight',
-        { fill: '#facc15', 'fill-opacity': '0.35' }
-      );
+      // 1. 如果尚未存在划线，先自动生成划线
+      let hlId = activeHighlightId;
+      if (!hlId && selectedCfiRange) {
+        const hl = await safeFetchJson<HighlightItem>(`/api/books/${bookId}/highlights`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cfiRange: selectedCfiRange,
+            text: selectedText,
+            color: 'yellow',
+            chapter: currentChapter || null,
+            percentage: currentPercentage,
+          }),
+        });
+        setHighlights(prev => [hl, ...prev]);
+        applyDomHighlight(hl);
+        hlId = hl.id;
+        setActiveHighlightId(hl.id);
+      }
 
-      // 2. 保存 Note
+      // 2. 保存 Note 到数据库
       const newNote = await safeFetchJson<NoteItem>(`/api/books/${bookId}/notes`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          highlightId: hl.id,
-          cfi: selectedCfiRange,
+          highlightId: hlId || null,
+          cfi: selectedCfiRange || '',
           referencedText: selectedText,
           content,
           chapter: currentChapter || null,
@@ -1017,6 +1030,20 @@ export default function BookReaderPage() {
       setNotes(prev => [newNote, ...prev]);
     } catch (e) {
       console.error('Failed to save note:', e);
+    }
+  };
+
+  // 编辑更新笔记
+  const handleUpdateNote = async (noteId: string, content: string) => {
+    try {
+      const updated = await safeFetchJson<NoteItem>(`/api/books/notes/${noteId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      });
+      setNotes(prev => prev.map(n => n.id === noteId ? { ...n, content: updated.content } : n));
+    } catch (e) {
+      console.error('Failed to update note:', e);
     }
   };
 
@@ -1133,18 +1160,26 @@ export default function BookReaderPage() {
         </div>
       </div>
 
-      {/* 选中文字 / 点击已有划线 浮动工具栏 */}
+      {/* 选中文字 / 点击已有划线 浮动工具栏（支持微信读书笔记卡片展示、编辑与删除） */}
       {selectionPosition && (
         <SelectionToolbar
           selectedText={selectedText}
           cfiRange={selectedCfiRange}
           position={selectionPosition}
           highlightId={activeHighlightId}
+          activeNote={currentActiveNote ? {
+            id: currentActiveNote.id,
+            content: currentActiveNote.content,
+            createdAt: currentActiveNote.created_at,
+            referencedText: currentActiveNote.referenced_text,
+          } : null}
           onClose={() => setSelectionPosition(null)}
           onHighlight={handleCreateHighlight}
           onUpdateHighlightColor={handleUpdateHighlightColor}
           onDeleteHighlight={handleDeleteHighlight}
-          onOpenNote={() => setShowNoteModal(true)}
+          onSaveNote={handleSaveNote}
+          onUpdateNote={handleUpdateNote}
+          onDeleteNote={handleDeleteNote}
           onLookupChunk={() => setShowLookupModal(true)}
           onAnalyzeSentence={() => setShowAnalysisModal(true)}
         />
@@ -1164,14 +1199,6 @@ export default function BookReaderPage() {
         onDeleteHighlight={handleDeleteHighlight}
         onDeleteBookmark={handleDeleteBookmark}
         onDeleteNote={handleDeleteNote}
-      />
-
-      {/* 写想法弹窗 */}
-      <WriteNoteModal
-        isOpen={showNoteModal}
-        referencedText={selectedText}
-        onClose={() => setShowNoteModal(false)}
-        onSave={handleSaveNote}
       />
 
       {/* 语境查词 Lookup 弹窗 */}

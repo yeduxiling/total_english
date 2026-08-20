@@ -5,7 +5,6 @@ import { extractSentenceContext } from '../../../../utils/sentenceExtractor.js';
 import SelectionToolbar, { type HighlightColor, type SelectionPosition } from '../../../book/reader/SelectionToolbar.js';
 import LookupPanel from '../../../book/reader/LookupPanel.js';
 import SentenceAnalysisPanel from '../../../book/reader/SentenceAnalysisPanel.js';
-import WriteNoteModal from '../../../book/reader/WriteNoteModal.js';
 import './WebReaderPage.css';
 
 interface WebPageDetail {
@@ -124,8 +123,20 @@ export default function WebReaderPage() {
   const [selectionPosition, setSelectionPosition] = useState<SelectionPosition | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<'notes' | null>(null);
 
+  // 查找当前划线或选区关联的 Note
+  const currentActiveNote = useMemo(() => {
+    if (activeHighlightId) {
+      const byHl = notes.find(n => n.highlight_id === activeHighlightId);
+      if (byHl) return byHl;
+    }
+    if (selectedText) {
+      const byText = notes.find(n => n.referenced_text?.trim() === selectedText.trim());
+      if (byText) return byText;
+    }
+    return null;
+  }, [notes, activeHighlightId, selectedText]);
+
   // 弹窗状态
-  const [showNoteModal, setShowNoteModal] = useState(false);
   const [showLookupModal, setShowLookupModal] = useState(false);
   const [showAnalysisModal, setShowAnalysisModal] = useState(false);
 
@@ -277,21 +288,50 @@ export default function WebReaderPage() {
   const handleSaveNote = async (content: string) => {
     if (!pageId || !selectedText) return;
     try {
+      // 如果当前没有对应的划线，先自动创建划线
+      let hlId = activeHighlightId;
+      if (!hlId) {
+        const createdHl = await safeFetchJson<WebHighlight>(`/api/webpages/${pageId}/highlights`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: selectedText,
+            color: 'yellow',
+            rangeInfo: JSON.stringify({ timestamp: Date.now() }),
+          }),
+        });
+        setHighlights(prev => [createdHl, ...prev]);
+        hlId = createdHl.id;
+        setActiveHighlightId(createdHl.id);
+      }
+
       const created = await safeFetchJson<WebNote>(`/api/webpages/${pageId}/notes`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          highlightId: activeHighlightId || null,
+          highlightId: hlId || null,
           referencedText: selectedText,
           content,
         }),
       });
 
       setNotes(prev => [created, ...prev]);
-      setShowNoteModal(false);
-      setSelectionPosition(null);
     } catch (err: any) {
       console.error('Failed to save note:', err);
+    }
+  };
+
+  // 编辑更新笔记
+  const handleUpdateNote = async (noteId: string, content: string) => {
+    try {
+      const updated = await safeFetchJson<WebNote>(`/api/webpages/notes/${noteId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      });
+      setNotes(prev => prev.map(n => n.id === noteId ? { ...n, content: updated.content } : n));
+    } catch (err: any) {
+      console.error('Failed to update note:', err);
     }
   };
 
@@ -409,17 +449,25 @@ export default function WebReaderPage() {
         </div>
       </div>
 
-      {/* 选中文字 / 点击已有划线浮动工具栏 */}
+      {/* 选中文字 / 点击已有划线浮动工具栏（微信读书卡片风格） */}
       {selectionPosition && (
         <SelectionToolbar
           selectedText={selectedText}
           cfiRange=""
           position={selectionPosition}
           highlightId={activeHighlightId}
+          activeNote={currentActiveNote ? {
+            id: currentActiveNote.id,
+            content: currentActiveNote.content,
+            createdAt: currentActiveNote.created_at,
+            referencedText: currentActiveNote.referenced_text,
+          } : null}
           onClose={() => setSelectionPosition(null)}
           onHighlight={handleCreateHighlight}
           onDeleteHighlight={handleDeleteHighlight}
-          onOpenNote={() => setShowNoteModal(true)}
+          onSaveNote={handleSaveNote}
+          onUpdateNote={handleUpdateNote}
+          onDeleteNote={handleDeleteNote}
           onLookupChunk={() => setShowLookupModal(true)}
           onAnalyzeSentence={() => setShowAnalysisModal(true)}
         />
@@ -480,14 +528,6 @@ export default function WebReaderPage() {
           </div>
         </div>
       )}
-
-      {/* 写想法弹窗 */}
-      <WriteNoteModal
-        isOpen={showNoteModal}
-        referencedText={selectedText}
-        onClose={() => setShowNoteModal(false)}
-        onSave={handleSaveNote}
-      />
 
       {/* 语境查词 Lookup 弹窗 (传入真实完整的句子语境与单词) */}
       <LookupPanel
