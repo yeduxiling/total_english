@@ -1206,16 +1206,15 @@ export default function BookReaderPage() {
       // 1. 先调用 display 确保加载到正确的章节
       await rendition.display(hl.cfi_range);
     } catch (err) {
-      console.warn('rendition.display error, trying fallback:', err);
+      console.warn('rendition.display error:', err);
     }
 
-    // 2. 等待 DOM 渲染后，通过 mark.offsetLeft 进行绝对精确的分栏页码对齐
+    // 2. 等待 DOM 渲染后，通过 getBoundingClientRect() 获取元素在 CSS 多列布局中的真实视觉位置
     setTimeout(() => {
       applyAllHighlightsAndNotes();
 
       const iframes = viewerRef.current?.querySelectorAll('iframe') || [];
       let targetMark: HTMLElement | null = null;
-      let targetIframe: HTMLIFrameElement | null = null;
 
       // 在当前已加载章节中查找匹配的 mark 元素
       for (let i = 0; i < iframes.length; i++) {
@@ -1236,19 +1235,24 @@ export default function BookReaderPage() {
             }
             if (m) {
               targetMark = m;
-              targetIframe = ifr;
               break;
             }
           }
         } catch {}
       }
 
-      if (targetMark && targetIframe && manager && manager.container) {
+      if (targetMark && manager && manager.container) {
         const container = manager.container as HTMLElement;
-        const colWidth = manager.layout?.delta || container.offsetWidth;
-        if (colWidth > 0) {
-          // 像素级精准计算当前划线所在的分栏页码水平滚动距离
-          const targetScroll = Math.floor(targetMark.offsetLeft / colWidth) * colWidth;
+        // layout.delta = 一个"翻页步长"的像素宽度（spread 双栏模式下即 container 宽度）
+        const pageWidth = manager.layout?.delta || container.offsetWidth;
+        if (pageWidth > 0) {
+          // 关键修复：getBoundingClientRect().left 返回的是 CSS 多列布局中的真实视觉水平位置
+          // 而 offsetLeft 在 CSS columns 中仅返回列内偏移，完全无法跨列定位！
+          const rect = targetMark.getBoundingClientRect();
+          // rect.left 是相对于 iframe 视口的。当前 container.scrollLeft 决定了可见区域。
+          // 元素的绝对横向位置 = 当前滚动偏移 + 元素在视口中的 left
+          const absoluteLeft = container.scrollLeft + rect.left;
+          const targetScroll = Math.floor(absoluteLeft / pageWidth) * pageWidth;
           container.scrollLeft = targetScroll;
         }
       }
@@ -1256,8 +1260,8 @@ export default function BookReaderPage() {
       // 3. 在目标段落正上方精准弹出微信读书笔记浮窗
       setTimeout(() => {
         openToolbarForHighlight(hl);
-      }, 80);
-    }, 180);
+      }, 100);
+    }, 200);
   }, [applyAllHighlightsAndNotes, openToolbarForHighlight]);
 
   // 从侧边栏点击划线：跳转并唤起工具栏
