@@ -42,18 +42,39 @@ interface WebNote {
 }
 
 /**
- * 动态安全高亮注入器：将已保存的划线高亮无损编译进文章 HTML 文本节点中
+ * 动态安全高亮注入器：将已保存的划线高亮与想法笔记无损编译进文章 HTML 文本节点中
  * 支持同一段落甚至同一句子中标记多个不同的专有名词/划线，原子安全替换
  */
-function applyHighlightsToHtml(rawHtml: string, highlights: WebHighlight[]): string {
-  if (!rawHtml || !highlights || highlights.length === 0) return rawHtml;
+function applyHighlightsToHtml(rawHtml: string, highlights: WebHighlight[], notes: WebNote[]): string {
+  if (!rawHtml) return rawHtml;
+
+  // 1. 合并 highlights 与独立 notes（补齐缺失的划线）
+  const allItems: WebHighlight[] = [...(highlights || [])];
+  if (notes && notes.length > 0) {
+    notes.forEach((nt) => {
+      if (!nt.referenced_text) return;
+      const exists = allItems.some(h => h.id === nt.highlight_id || h.text?.trim() === nt.referenced_text?.trim());
+      if (!exists) {
+        allItems.push({
+          id: nt.highlight_id || nt.id,
+          page_id: nt.page_id,
+          text: nt.referenced_text,
+          color: 'yellow',
+          range_info: JSON.stringify({ timestamp: Date.now() }),
+          created_at: nt.created_at,
+        });
+      }
+    });
+  }
+
+  if (allItems.length === 0) return rawHtml;
 
   try {
     const parser = new DOMParser();
     const doc = parser.parseFromString(rawHtml, 'text/html');
 
     // 按文字从长到短排序，防止子字符串误优先匹配
-    const sortedHls = [...highlights].sort((a, b) => (b.text?.length || 0) - (a.text?.length || 0));
+    const sortedHls = [...allItems].sort((a, b) => (b.text?.length || 0) - (a.text?.length || 0));
 
     // 针对每个划线，动态重新扫描当前 live DOM 树中的文本节点进行原子替换
     for (const hl of sortedHls) {
@@ -87,6 +108,18 @@ function applyHighlightsToHtml(rawHtml: string, highlights: WebHighlight[]): str
           mark.setAttribute('data-hl-id', hl.id);
           mark.setAttribute('data-hl-color', hl.color || 'yellow');
           mark.textContent = match;
+
+          // 检查该划线是否关联了 Note，追加 💭 气泡徽章
+          const hasNote = notes && notes.some(
+            n => n.highlight_id === hl.id || (n.referenced_text && n.referenced_text.trim() === hl.text?.trim())
+          );
+          if (hasNote) {
+            const badge = doc.createElement('span');
+            badge.className = 'wechat-note-indicator-badge';
+            badge.textContent = '💭';
+            badge.title = 'View note';
+            mark.appendChild(badge);
+          }
 
           const frag = doc.createDocumentFragment();
           if (before) frag.appendChild(doc.createTextNode(before));
@@ -169,11 +202,11 @@ export default function WebReaderPage() {
     fetchArticle();
   }, [fetchArticle]);
 
-  // 动态编译带高亮标签的正文 HTML
+  // 动态编译带高亮标签与 💭 气泡的正文 HTML
   const compiledContentHtml = useMemo(() => {
     if (!page?.content_html) return '';
-    return applyHighlightsToHtml(page.content_html, highlights);
-  }, [page?.content_html, highlights]);
+    return applyHighlightsToHtml(page.content_html, highlights, notes);
+  }, [page?.content_html, highlights, notes]);
 
   // 2. 选区检测与浮窗定位（智能提取单词所在的完整句子语境）
   const handleMouseUp = () => {
@@ -346,6 +379,7 @@ export default function WebReaderPage() {
 
   // 7. 从抽屉中点击高亮
   const handleDrawerHighlightClick = (hl: WebHighlight) => {
+    setActiveDrawer(null);
     // 页面滚动定位到该高亮文字
     if (contentContainerRef.current) {
       const markEl = contentContainerRef.current.querySelector(`mark[data-hl-id="${hl.id}"]`) as HTMLElement | null;
@@ -361,6 +395,41 @@ export default function WebReaderPage() {
         setSelectedText(hl.text);
         setSentenceContext(blockEl?.textContent || hl.text);
         setActiveHighlightId(hl.id);
+        setSelectionPosition({ x: posX, y: posY, placement });
+      }
+    }
+  };
+
+  // 8. 从抽屉中点击笔记：平滑滚动并唤起微信读书笔记浮窗
+  const handleDrawerNoteClick = (note: WebNote) => {
+    setActiveDrawer(null);
+    if (contentContainerRef.current) {
+      let markEl: HTMLElement | null = null;
+      if (note.highlight_id) {
+        markEl = contentContainerRef.current.querySelector(`mark[data-hl-id="${note.highlight_id}"]`) as HTMLElement | null;
+      }
+      if (!markEl && note.referenced_text) {
+        const marks = contentContainerRef.current.querySelectorAll('mark.web-reader-hl');
+        for (let i = 0; i < marks.length; i++) {
+          if (marks[i].textContent?.trim() === note.referenced_text.trim()) {
+            markEl = marks[i] as HTMLElement;
+            break;
+          }
+        }
+      }
+
+      if (markEl) {
+        markEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const rect = markEl.getBoundingClientRect();
+        const posX = rect.left + rect.width / 2;
+        const isTopEdge = rect.top < 130;
+        const placement: 'top' | 'bottom' = isTopEdge ? 'bottom' : 'top';
+        const posY = isTopEdge ? rect.bottom : rect.top;
+
+        const blockEl = markEl.closest('p, li, blockquote, div, h1, h2, h3, h4, h5, h6') as HTMLElement | null;
+        setSelectedText(note.referenced_text || markEl.textContent || '');
+        setSentenceContext(blockEl?.textContent || note.referenced_text);
+        setActiveHighlightId(note.highlight_id || markEl.getAttribute('data-hl-id'));
         setSelectionPosition({ x: posX, y: posY, placement });
       }
     }
@@ -511,12 +580,19 @@ export default function WebReaderPage() {
                 ))}
 
                 {notes.map(note => (
-                  <div key={note.id} className="drawer-note-item">
+                  <div
+                    key={note.id}
+                    className="drawer-note-item"
+                    onClick={() => handleDrawerNoteClick(note)}
+                  >
                     <div className="drawer-note-top">
                       <span className="drawer-note-badge">Thought</span>
                       <button
                         className="drawer-delete-btn"
-                        onClick={() => handleDeleteNote(note.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteNote(note.id);
+                        }}
                       >
                         🗑️
                       </button>

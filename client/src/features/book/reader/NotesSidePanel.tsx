@@ -51,6 +51,8 @@ interface NotesSidePanelProps {
   // 事件
   onNavigateCfi: (cfi: string) => void;
   onNavigateHref: (href: string) => void;
+  onNavigateHighlight?: (hl: HighlightItem) => void;
+  onNavigateNote?: (note: NoteItem) => void;
   onDeleteHighlight: (id: string) => void;
   onDeleteBookmark: (id: string) => void;
   onDeleteNote: (id: string) => void;
@@ -66,6 +68,8 @@ export default function NotesSidePanel({
   notes,
   onNavigateCfi,
   onNavigateHref,
+  onNavigateHighlight,
+  onNavigateNote,
   onDeleteHighlight,
   onDeleteBookmark,
   onDeleteNote,
@@ -236,7 +240,11 @@ export default function NotesSidePanel({
                           key={hl.id}
                           className={`highlight-card hl-border-${hl.color}`}
                           onClick={() => {
-                            onNavigateCfi(hl.cfi_range);
+                            if (onNavigateHighlight) {
+                              onNavigateHighlight(hl);
+                            } else {
+                              onNavigateCfi(hl.cfi_range);
+                            }
                             onClose();
                           }}
                         >
@@ -275,7 +283,11 @@ export default function NotesSidePanel({
                           key={note.id}
                           className="thought-card"
                           onClick={() => {
-                            onNavigateCfi(note.cfi);
+                            if (onNavigateNote) {
+                              onNavigateNote(note);
+                            } else {
+                              onNavigateCfi(note.cfi);
+                            }
                             onClose();
                           }}
                         >
