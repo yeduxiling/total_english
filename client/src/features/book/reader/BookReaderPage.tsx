@@ -1203,65 +1203,88 @@ export default function BookReaderPage() {
     const manager = (rendition as any)?.manager;
 
     try {
-      // 1. 先调用 display 确保加载到正确的章节
+      // 1. 先调用 display 确保加载到正确的章节（如果是不同章节会触发渲染）
       await rendition.display(hl.cfi_range);
     } catch (err) {
       console.warn('rendition.display error:', err);
     }
 
-    // 2. 等待 DOM 渲染后，通过 getBoundingClientRect() 获取元素在 CSS 多列布局中的真实视觉位置
+    // 2. 等待章节 DOM 完全渲染，再进行精确滚动定位
     setTimeout(() => {
       applyAllHighlightsAndNotes();
 
-      const iframes = viewerRef.current?.querySelectorAll('iframe') || [];
-      let targetMark: HTMLElement | null = null;
+      if (!manager || !manager.container) return;
+      const container = manager.container as HTMLElement;
+      const pageWidth = manager.layout?.delta || container.offsetWidth;
+      if (pageWidth <= 0) return;
 
-      // 在当前已加载章节中查找匹配的 mark 元素
-      for (let i = 0; i < iframes.length; i++) {
-        const ifr = iframes[i] as HTMLIFrameElement;
-        try {
-          const doc = ifr.contentDocument;
-          if (doc) {
-            let m = doc.querySelector(`mark[data-highlight-id="${hl.id}"]`) as HTMLElement | null;
-            if (!m && hl.text) {
-              const allMarks = doc.querySelectorAll('mark.web-reader-hl');
-              const snippet = hl.text.trim().slice(0, 18);
-              for (let j = 0; j < allMarks.length; j++) {
-                if (allMarks[j].textContent?.includes(snippet)) {
-                  m = allMarks[j] as HTMLElement;
+      let scrolled = false;
+
+      // 方法A: 使用 rendition.getRange(cfi) 获取 CFI 对应的原生 DOM Range
+      // 然后通过 Range 所在 iframe body 的 scrollWidth 与 Range 的位置计算目标页码
+      try {
+        const range = rendition.getRange(hl.cfi_range);
+        if (range) {
+          const rangeDoc = range.startContainer?.ownerDocument;
+          if (rangeDoc) {
+            // 找到 Range 所在的 iframe
+            const iframes = viewerRef.current?.querySelectorAll('iframe') || [];
+            for (let i = 0; i < iframes.length; i++) {
+              const ifr = iframes[i] as HTMLIFrameElement;
+              try {
+                if (ifr.contentDocument === rangeDoc) {
+                  // 先把 container.scrollLeft 重置到 0 以获得可靠的 rect.left 基准
+                  container.scrollLeft = 0;
+
+                  // 等 1 帧让 repaint 生效
+                  requestAnimationFrame(() => {
+                    const rects = range.getClientRects();
+                    const rect = rects.length > 0 ? rects[0] : range.getBoundingClientRect();
+                    if (rect && rect.width > 0) {
+                      // rect.left 是元素在 iframe 视口中的绝对视觉位置（scrollLeft=0 时即为绝对位置）
+                      const targetScroll = Math.floor(rect.left / pageWidth) * pageWidth;
+                      container.scrollLeft = Math.max(0, targetScroll);
+                    }
+
+                    // 在定位完成后弹出浮窗
+                    setTimeout(() => openToolbarForHighlight(hl), 120);
+                  });
+                  scrolled = true;
                   break;
                 }
-              }
+              } catch {}
             }
-            if (m) {
-              targetMark = m;
-              break;
+          }
+        }
+      } catch (err) {
+        console.warn('getRange fallback:', err);
+      }
+
+      // 方法B 回退: 通过 view 的 locationOf 内部 API
+      if (!scrolled) {
+        try {
+          const views = manager.views;
+          if (views && views._views && views._views.length > 0) {
+            for (let i = 0; i < views._views.length; i++) {
+              const view = views._views[i];
+              if (view && view.locationOf) {
+                try {
+                  const pos = view.locationOf(hl.cfi_range);
+                  if (pos && typeof pos.left === 'number' && pos.left > 0) {
+                    const targetScroll = Math.floor(pos.left / pageWidth) * pageWidth;
+                    container.scrollLeft = Math.max(0, targetScroll);
+                    scrolled = true;
+                    break;
+                  }
+                } catch {}
+              }
             }
           }
         } catch {}
-      }
 
-      if (targetMark && manager && manager.container) {
-        const container = manager.container as HTMLElement;
-        // layout.delta = 一个"翻页步长"的像素宽度（spread 双栏模式下即 container 宽度）
-        const pageWidth = manager.layout?.delta || container.offsetWidth;
-        if (pageWidth > 0) {
-          // 关键修复：getBoundingClientRect().left 返回的是 CSS 多列布局中的真实视觉水平位置
-          // 而 offsetLeft 在 CSS columns 中仅返回列内偏移，完全无法跨列定位！
-          const rect = targetMark.getBoundingClientRect();
-          // rect.left 是相对于 iframe 视口的。当前 container.scrollLeft 决定了可见区域。
-          // 元素的绝对横向位置 = 当前滚动偏移 + 元素在视口中的 left
-          const absoluteLeft = container.scrollLeft + rect.left;
-          const targetScroll = Math.floor(absoluteLeft / pageWidth) * pageWidth;
-          container.scrollLeft = targetScroll;
-        }
+        setTimeout(() => openToolbarForHighlight(hl), 120);
       }
-
-      // 3. 在目标段落正上方精准弹出微信读书笔记浮窗
-      setTimeout(() => {
-        openToolbarForHighlight(hl);
-      }, 100);
-    }, 200);
+    }, 250);
   }, [applyAllHighlightsAndNotes, openToolbarForHighlight]);
 
   // 从侧边栏点击划线：跳转并唤起工具栏
