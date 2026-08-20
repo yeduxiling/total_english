@@ -247,6 +247,7 @@
 .hl-border-green { border-left-color: #4ade80; }
 .hl-border-blue { border-left-color: #60a5fa; }
 .hl-border-pink { border-left-color: #f472b6; }
+.hl-border-purple { border-left-color: #c084fc; }
 
 .highlight-text-wrap {
   flex: 1;

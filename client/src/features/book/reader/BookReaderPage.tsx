@@ -27,44 +27,6 @@ interface BookDetails {
   total_locations: number | null;
 }
 
-// 安全获取单点起始 CFI：利用 EPUB.js 官方 CFI 类的 collapse(true) 精准提取起点，彻底杜绝非法 CFI 与跳回第 1 页的问题
-function getStartCfi(cfi: string): string {
-  if (!cfi) return '';
-  // 1. 优先使用 epubjs 官方标准 CFI 对象折叠
-  try {
-    const CFIConstructor = (ePub as any).CFI || (window as any).ePub?.CFI;
-    if (CFIConstructor) {
-      const cfiObj = new CFIConstructor(cfi);
-      cfiObj.collapse(true);
-      const res = cfiObj.toString();
-      if (res && res.startsWith('epubcfi(')) {
-        return res;
-      }
-    }
-  } catch {}
-
-  // 2. 严谨的标准 CFI 文本解析回退
-  if (cfi.startsWith('epubcfi(') && cfi.includes(',')) {
-    const inside = cfi.slice(8, -1);
-    const commaIdx = inside.indexOf(',');
-    if (commaIdx !== -1) {
-      const p0 = inside.substring(0, commaIdx);
-      const rest = inside.substring(commaIdx + 1);
-      const nextComma = rest.indexOf(',');
-      const p1 = nextComma !== -1 ? rest.substring(0, nextComma) : rest;
-
-      if (p0.endsWith('!')) {
-        return `epubcfi(${p0}${p1})`;
-      }
-      if (p0.includes('!') && !p0.endsWith('!')) {
-        return `epubcfi(${p0})`;
-      }
-      return `epubcfi(${p0}${p1})`;
-    }
-  }
-  return cfi;
-}
-
 // 高精细抗锯齿矢量阅读进度饼图组件（适度放大版）
 function ReadingProgressIcon({ percentage }: { percentage: number }) {
   const pct = Math.max(0, Math.min(1, percentage || 0));
@@ -1236,12 +1198,11 @@ export default function BookReaderPage() {
     setSelectionPosition(null);
     setActiveHighlightId(null);
     isTurningPageRef.current = false;
-    const targetCfi = getStartCfi(hl.cfi_range);
-    renditionRef.current.display(targetCfi).then(() => {
+    renditionRef.current.display(hl.cfi_range).then(() => {
       setTimeout(() => {
         applyDomHighlight(hl);
         openToolbarForHighlight(hl);
-      }, 200);
+      }, 250);
     }).catch((err) => {
       console.warn('Navigation error:', err);
     });
@@ -1254,8 +1215,7 @@ export default function BookReaderPage() {
     setSelectionPosition(null);
     setActiveHighlightId(null);
     isTurningPageRef.current = false;
-    const targetCfi = getStartCfi(note.cfi);
-    renditionRef.current.display(targetCfi).then(() => {
+    renditionRef.current.display(note.cfi).then(() => {
       setTimeout(() => {
         const matchedHl: HighlightItem = highlightsRef.current.find(
           h => h.id === (note as any).highlight_id || h.id === (note as any).highlightId || h.cfi_range === note.cfi
@@ -1270,7 +1230,7 @@ export default function BookReaderPage() {
         };
         applyDomHighlight(matchedHl);
         openToolbarForHighlight(matchedHl);
-      }, 200);
+      }, 250);
     }).catch((err) => {
       console.warn('Navigation error:', err);
     });
@@ -1281,8 +1241,7 @@ export default function BookReaderPage() {
     setSelectionPosition(null);
     setActiveHighlightId(null);
     isTurningPageRef.current = false;
-    const target = getStartCfi(cfi);
-    renditionRef.current?.display(target);
+    renditionRef.current?.display(cfi);
   };
 
   const handleNavigateHref = (href: string) => {

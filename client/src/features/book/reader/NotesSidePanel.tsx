@@ -200,34 +200,20 @@ export default function NotesSidePanel({
                     >
                       All ({highlights.length})
                     </button>
-                    <button
-                      className={`filter-dot-btn ${colorFilter === 'yellow' ? 'active' : ''}`}
-                      onClick={() => setColorFilter('yellow')}
-                      title="Yellow"
-                    >
-                      <span className="color-dot color-yellow" />
-                    </button>
-                    <button
-                      className={`filter-dot-btn ${colorFilter === 'green' ? 'active' : ''}`}
-                      onClick={() => setColorFilter('green')}
-                      title="Green"
-                    >
-                      <span className="color-dot color-green" />
-                    </button>
-                    <button
-                      className={`filter-dot-btn ${colorFilter === 'blue' ? 'active' : ''}`}
-                      onClick={() => setColorFilter('blue')}
-                      title="Blue"
-                    >
-                      <span className="color-dot color-blue" />
-                    </button>
-                    <button
-                      className={`filter-dot-btn ${colorFilter === 'pink' ? 'active' : ''}`}
-                      onClick={() => setColorFilter('pink')}
-                      title="Pink"
-                    >
-                      <span className="color-dot color-pink" />
-                    </button>
+                    {(['yellow', 'green', 'blue', 'pink', 'purple'] as HighlightColor[]).map((c) => {
+                      const count = highlights.filter(h => h.color === c).length;
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          className={`filter-dot-btn ${colorFilter === c ? 'active' : ''}`}
+                          onClick={() => setColorFilter(colorFilter === c ? 'all' : c)}
+                          title={`${c.charAt(0).toUpperCase() + c.slice(1)} (${count})`}
+                        >
+                          <span className={`color-dot color-${c}`} />
+                        </button>
+                      );
+                    })}
                   </div>
 
                   {/* 划线列表 */}
