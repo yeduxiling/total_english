@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
+import { EpubCFI } from 'epubjs';
 import type { HighlightColor } from './SelectionToolbar.js';
 import './NotesSidePanel.css';
 
@@ -38,6 +39,91 @@ export interface NoteItem {
 }
 
 export type PanelType = 'toc' | 'bookmarks' | 'notes';
+
+const epubCfiInstance = new EpubCFI();
+
+export function compareCfi(cfiA?: string | null, cfiB?: string | null): number {
+  if (!cfiA && !cfiB) return 0;
+  if (!cfiA) return 1;
+  if (!cfiB) return -1;
+  try {
+    return epubCfiInstance.compare(cfiA, cfiB);
+  } catch {
+    return 0;
+  }
+}
+
+interface TocTreeItemProps {
+  item: TocItem;
+  level: number;
+  idx: number;
+  onNavigateHref: (href: string) => void;
+  onClose: () => void;
+}
+
+function TocTreeItem({
+  item,
+  level,
+  idx,
+  onNavigateHref,
+  onClose,
+}: TocTreeItemProps) {
+  const [isOpen, setIsOpen] = useState(true);
+  const hasSubitems = Boolean(item.subitems && item.subitems.length > 0);
+
+  const handleClick = () => {
+    if (item.href) {
+      onNavigateHref(item.href);
+      onClose();
+    } else if (hasSubitems) {
+      setIsOpen(prev => !prev);
+    }
+  };
+
+  const handleToggle = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setIsOpen(prev => !prev);
+  };
+
+  return (
+    <div className={`toc-tree-node level-${level}`}>
+      <div
+        className={`toc-item level-${level} ${hasSubitems ? 'has-children' : ''}`}
+        style={{ paddingLeft: `${4 + level * 12}px` }}
+        onClick={handleClick}
+      >
+        {hasSubitems && (
+          <button
+            type="button"
+            className={`toc-toggle-btn ${isOpen ? 'open' : ''}`}
+            onClick={handleToggle}
+            title={isOpen ? 'Collapse' : 'Expand'}
+          >
+            <span className="toc-toggle-arrow">▸</span>
+          </button>
+        )}
+        <span className="toc-label" title={item.label.trim() || `Chapter ${idx + 1}`}>
+          {item.label.trim() || `Chapter ${idx + 1}`}
+        </span>
+      </div>
+
+      {hasSubitems && isOpen && item.subitems && (
+        <div className="toc-subtree">
+          {item.subitems.map((sub, subIdx) => (
+            <TocTreeItem
+              key={sub.id || sub.href || `${level}-${idx}-${subIdx}`}
+              item={sub}
+              level={level + 1}
+              idx={subIdx}
+              onNavigateHref={onNavigateHref}
+              onClose={onClose}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface NotesSidePanelProps {
   isOpen: boolean;
@@ -79,11 +165,24 @@ export default function NotesSidePanel({
   // 划线颜色筛选
   const [colorFilter, setColorFilter] = useState<'all' | HighlightColor>('all');
 
+  // 按文档位置（EpubCFI）严格升序排列
+  const sortedHighlights = useMemo(() => {
+    return [...highlights].sort((a, b) => compareCfi(a.cfi_range, b.cfi_range));
+  }, [highlights]);
+
+  const sortedNotes = useMemo(() => {
+    return [...notes].sort((a, b) => compareCfi(a.cfi, b.cfi));
+  }, [notes]);
+
+  const sortedBookmarks = useMemo(() => {
+    return [...bookmarks].sort((a, b) => compareCfi(a.cfi, b.cfi));
+  }, [bookmarks]);
+
   if (!isOpen) return null;
 
   const filteredHighlights = colorFilter === 'all'
-    ? highlights
-    : highlights.filter(h => h.color === colorFilter);
+    ? sortedHighlights
+    : sortedHighlights.filter(h => h.color === colorFilter);
 
   return (
     <div className="reader-side-panel-overlay" onClick={onClose}>
@@ -109,16 +208,14 @@ export default function NotesSidePanel({
                 <div className="panel-empty">No table of contents available</div>
               ) : (
                 toc.map((item, idx) => (
-                  <div
-                    key={idx}
-                    className="toc-item"
-                    onClick={() => {
-                      onNavigateHref(item.href);
-                      onClose();
-                    }}
-                  >
-                    <span className="toc-label">{item.label.trim() || `Chapter ${idx + 1}`}</span>
-                  </div>
+                  <TocTreeItem
+                    key={item.id || item.href || idx}
+                    item={item}
+                    level={0}
+                    idx={idx}
+                    onNavigateHref={onNavigateHref}
+                    onClose={onClose}
+                  />
                 ))
               )}
             </div>
@@ -127,12 +224,12 @@ export default function NotesSidePanel({
           {/* ================= 2. 书签 (Bookmarks) ================= */}
           {activePanel === 'bookmarks' && (
             <div className="bookmarks-list">
-              {bookmarks.length === 0 ? (
+              {sortedBookmarks.length === 0 ? (
                 <div className="panel-empty">
                   No bookmarks yet. Hover over the top-right corner to add a bookmark.
                 </div>
               ) : (
-                bookmarks.map((bm) => (
+                sortedBookmarks.map((bm) => (
                   <div
                     key={bm.id}
                     className="bookmark-card"
@@ -179,13 +276,13 @@ export default function NotesSidePanel({
                   className={`subtab-btn ${noteTab === 'highlights' ? 'active' : ''}`}
                   onClick={() => setNoteTab('highlights')}
                 >
-                  Highlights ({highlights.length})
+                  Highlights ({sortedHighlights.length})
                 </button>
                 <button
                   className={`subtab-btn ${noteTab === 'thoughts' ? 'active' : ''}`}
                   onClick={() => setNoteTab('thoughts')}
                 >
-                  Thoughts ({notes.length})
+                  Thoughts ({sortedNotes.length})
                 </button>
               </div>
 
@@ -198,10 +295,10 @@ export default function NotesSidePanel({
                       className={`filter-chip ${colorFilter === 'all' ? 'active' : ''}`}
                       onClick={() => setColorFilter('all')}
                     >
-                      All ({highlights.length})
+                      All ({sortedHighlights.length})
                     </button>
                     {(['yellow', 'green', 'blue', 'pink', 'purple'] as HighlightColor[]).map((c) => {
-                      const count = highlights.filter(h => h.color === c).length;
+                      const count = sortedHighlights.filter(h => h.color === c).length;
                       return (
                         <button
                           key={c}
@@ -261,10 +358,10 @@ export default function NotesSidePanel({
               {noteTab === 'thoughts' && (
                 <div className="thoughts-section">
                   <div className="thoughts-list">
-                    {notes.length === 0 ? (
+                    {sortedNotes.length === 0 ? (
                       <div className="panel-empty">No thoughts written yet</div>
                     ) : (
-                      notes.map((note) => (
+                      sortedNotes.map((note) => (
                         <div
                           key={note.id}
                           className="thought-card"

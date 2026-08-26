@@ -256,8 +256,7 @@
   }
 }
 
-/* ===== EPUB.js 划线高亮宿主 SVG 全局渲染系统 (严禁遮挡正文选区) ===== */
-/* ===== EPUB.js 划线高亮宿主 SVG 全局渲染系统 (与 Pages 模式像素级完全一致) ===== */
+/* ===== EPUB.js 划线高亮宿主 SVG 全局渲染系统 ===== */
 .reader-viewport svg {
   pointer-events: none !important;
   cursor: default !important;
@@ -265,89 +264,114 @@
   mix-blend-mode: normal !important;
 }
 
-.reader-viewport svg g,
-.reader-viewport svg g[class*="reader-highlight"],
-.reader-viewport svg g[class*="epubjs-hl"] {
-  pointer-events: none !important;
-  overflow: visible !important;
-  mix-blend-mode: normal !important;
-}
-
-/* 背景矩形：鲜亮通透圆角底色，四周绝无任何封闭方框 */
+/* 背景矩形：微弱深沉柔和底色 (0.25)，正常混色模式，保证白字高对比度与清晰度 */
 .reader-viewport svg rect,
 g.reader-highlight rect,
-g.epubjs-hl rect {
-  rx: 4px !important;
-  ry: 4px !important;
+g.epubjs-hl rect,
+[class*="epubjs-hl"] rect {
+  rx: 3px !important;
+  ry: 3px !important;
   pointer-events: auto !important;
   cursor: pointer !important;
   stroke: none !important;
   stroke-width: 0 !important;
+  mix-blend-mode: screen !important;
+  fill-opacity: 0.15 !important;
+  transition: opacity 0.15s ease, fill-opacity 0.15s ease !important;
 }
 
-/* 底部下划线：3px 鲜明饱满实体彩色横线 */
+.reader-viewport svg g:hover rect,
+[class*="epubjs-hl"]:hover rect {
+  fill-opacity: 0.25 !important;
+}
+
+/* 底部实体下划线：2.5px 纯色鲜艳底部横线 */
 .reader-viewport svg line,
 g.reader-highlight line,
-g.epubjs-hl line {
+g.epubjs-hl line,
+[class*="epubjs-hl"] line {
   pointer-events: auto !important;
   cursor: pointer !important;
-  stroke-width: 3px !important;
+  stroke-width: 2.5px !important;
   stroke-linecap: round !important;
+  mix-blend-mode: normal !important;
+  opacity: 1.0 !important;
+  stroke-opacity: 1 !important;
 }
 
-/* 5 种主题色 (鲜亮底色 + 3px 纯底部实体下划线) */
+/* 5 种主题色 (底色柔和半透明 0.25 + 鲜艳高饱和 400 级 2.5px 实体底线) */
 .reader-viewport g.hl-yellow rect,
 .reader-viewport g[class*="hl-yellow"] rect,
-.reader-viewport g[data-color="yellow"] rect {
-  fill: rgba(250, 204, 21, 0.28) !important;
+.reader-viewport g[data-color="yellow"] rect,
+.reader-viewport [class*="epubjs-hl-yellow"] rect {
+  fill: #FACC14 !important;
+  fill-opacity: 0.15 !important;
 }
 .reader-viewport g.hl-yellow line,
 .reader-viewport g[class*="hl-yellow"] line,
-.reader-viewport g[data-color="yellow"] line {
-  stroke: #facc15 !important;
+.reader-viewport g[data-color="yellow"] line,
+.reader-viewport [class*="epubjs-hl-yellow"] line {
+  stroke: #FFE600 !important;
+  stroke-opacity: 1 !important;
 }
 
 .reader-viewport g.hl-green rect,
 .reader-viewport g[class*="hl-green"] rect,
-.reader-viewport g[data-color="green"] rect {
-  fill: rgba(74, 222, 128, 0.28) !important;
+.reader-viewport g[data-color="green"] rect,
+.reader-viewport [class*="epubjs-hl-green"] rect {
+  fill: #4ade80 !important;
+  fill-opacity: 0.15 !important;
 }
 .reader-viewport g.hl-green line,
 .reader-viewport g[class*="hl-green"] line,
-.reader-viewport g[data-color="green"] line {
-  stroke: #4ade80 !important;
+.reader-viewport g[data-color="green"] line,
+.reader-viewport [class*="epubjs-hl-green"] line {
+  stroke: #00FF66 !important;
+  stroke-opacity: 1 !important;
 }
 
 .reader-viewport g.hl-blue rect,
 .reader-viewport g[class*="hl-blue"] rect,
-.reader-viewport g[data-color="blue"] rect {
-  fill: rgba(96, 165, 250, 0.28) !important;
+.reader-viewport g[data-color="blue"] rect,
+.reader-viewport [class*="epubjs-hl-blue"] rect {
+  fill: #60a5fa !important;
+  fill-opacity: 0.15 !important;
 }
 .reader-viewport g.hl-blue line,
 .reader-viewport g[class*="hl-blue"] line,
-.reader-viewport g[data-color="blue"] line {
-  stroke: #60a5fa !important;
+.reader-viewport g[data-color="blue"] line,
+.reader-viewport [class*="epubjs-hl-blue"] line {
+  stroke: #00E5FF !important;
+  stroke-opacity: 1 !important;
 }
 
 .reader-viewport g.hl-pink rect,
 .reader-viewport g[class*="hl-pink"] rect,
-.reader-viewport g[data-color="pink"] rect {
-  fill: rgba(244, 114, 182, 0.28) !important;
+.reader-viewport g[data-color="pink"] rect,
+.reader-viewport [class*="epubjs-hl-pink"] rect {
+  fill: #f472b6 !important;
+  fill-opacity: 0.15 !important;
 }
 .reader-viewport g.hl-pink line,
 .reader-viewport g[class*="hl-pink"] line,
-.reader-viewport g[data-color="pink"] line {
-  stroke: #f472b6 !important;
+.reader-viewport g[data-color="pink"] line,
+.reader-viewport [class*="epubjs-hl-pink"] line {
+  stroke: #FF00AA !important;
+  stroke-opacity: 1 !important;
 }
 
 .reader-viewport g.hl-purple rect,
 .reader-viewport g[class*="hl-purple"] rect,
-.reader-viewport g[data-color="purple"] rect {
-  fill: rgba(192, 132, 252, 0.28) !important;
+.reader-viewport g[data-color="purple"] rect,
+.reader-viewport [class*="epubjs-hl-purple"] rect {
+  fill: #c084fc !important;
+  fill-opacity: 0.15 !important;
 }
 .reader-viewport g.hl-purple line,
 .reader-viewport g[class*="hl-purple"] line,
-.reader-viewport g[data-color="purple"] line {
-  stroke: #c084fc !important;
+.reader-viewport g[data-color="purple"] line,
+.reader-viewport [class*="epubjs-hl-purple"] line {
+  stroke: #D500FF !important;
+  stroke-opacity: 1 !important;
 }
 

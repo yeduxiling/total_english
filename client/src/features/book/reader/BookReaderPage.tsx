@@ -12,11 +12,105 @@ import NotesSidePanel, {
   type HighlightItem,
   type BookmarkItem,
   type NoteItem,
+  compareCfi,
 } from './NotesSidePanel.js';
 import LookupPanel from './LookupPanel.js';
 import SentenceAnalysisPanel from './SentenceAnalysisPanel.js';
 import './ReaderTheme.css';
 import './BookReaderPage.css';
+
+// 递归与树形重构解析多层级 Table of Contents 目录项
+function parseTocItems(items: any[]): TocItem[] {
+  if (!items || !Array.isArray(items)) return [];
+
+  // 1. 标准化当前层级的所有项，提取子项与元数据
+  const normalized = items.map((item: any, idx: number) => {
+    const rawChildren =
+      item.subitems ||
+      item.children ||
+      item.items ||
+      item.nodes ||
+      item.subItems ||
+      item.sub_items;
+
+    const subitems =
+      Array.isArray(rawChildren) && rawChildren.length > 0
+        ? parseTocItems(rawChildren)
+        : undefined;
+
+    const rawLabel = item.label || item.title || item.name || item.text || '';
+    const label =
+      typeof rawLabel === 'string'
+        ? rawLabel.replace(/\s+/g, ' ').trim()
+        : `Chapter ${idx + 1}`;
+
+    const id = String(item.id || item.href || idx);
+    const href = String(item.href || item.src || item.url || '');
+    const parent = item.parent ? String(item.parent) : undefined;
+
+    return {
+      id,
+      href,
+      label: label || `Chapter ${idx + 1}`,
+      subitems,
+      parent,
+    };
+  });
+
+  // 2. 如果当前层级未自带嵌套 subitems，但包含 parent 节点指针，自动根据 parent 重构层级树
+  const hasSubitemsAlready = normalized.some((i) => i.subitems && i.subitems.length > 0);
+  const hasParentReferences = normalized.some((i) => Boolean(i.parent));
+
+  if (!hasSubitemsAlready && hasParentReferences) {
+    const idMap = new Map<string, TocItem>();
+    const rootItems: TocItem[] = [];
+
+    normalized.forEach((item) => {
+      idMap.set(item.id, {
+        id: item.id,
+        href: item.href,
+        label: item.label,
+        subitems: [],
+      });
+    });
+
+    normalized.forEach((item) => {
+      const current = idMap.get(item.id)!;
+      if (item.parent && idMap.has(item.parent)) {
+        const parentItem = idMap.get(item.parent)!;
+        if (!parentItem.subitems) {
+          parentItem.subitems = [];
+        }
+        parentItem.subitems.push(current);
+      } else {
+        rootItems.push(current);
+      }
+    });
+
+    const cleanEmptySubitems = (list: TocItem[]): TocItem[] => {
+      return list.map((node) => ({
+        id: node.id,
+        href: node.href,
+        label: node.label,
+        subitems:
+          node.subitems && node.subitems.length > 0
+            ? cleanEmptySubitems(node.subitems)
+            : undefined,
+      }));
+    };
+
+    if (rootItems.length > 0) {
+      return cleanEmptySubitems(rootItems);
+    }
+  }
+
+  return normalized.map((item) => ({
+    id: item.id,
+    href: item.href,
+    label: item.label,
+    subitems: item.subitems,
+  }));
+}
 
 interface BookDetails {
   id: string;
@@ -149,7 +243,7 @@ export default function BookReaderPage() {
     activePanelRef.current = activePanel;
   }, [activePanel]);
 
-  // 辅助函数：打开已有划线的工具栏（优先从可见 iframe 的 DOM mark 节点获取高精细屏幕坐标）
+  // 辅助函数：打开已有划线的工具栏（优先从可见 iframe 的 SVG / DOM 节点获取高精细屏幕坐标）
   const openToolbarForHighlight = useCallback((hl: HighlightItem, e?: MouseEvent) => {
     if (e) {
       e.stopPropagation();
@@ -158,80 +252,75 @@ export default function BookReaderPage() {
     isHighlightClickedRef.current = true;
     setTimeout(() => {
       isHighlightClickedRef.current = false;
-    }, 350);
+    }, 400);
 
     let posX = 0;
     let targetTop = 0;
     let targetBottom = 0;
 
     const iframes = viewerRef.current?.querySelectorAll('iframe') || [];
+    let activeIframe: HTMLIFrameElement | null = null;
+    let iframeRect = { top: 0, left: 0, width: 0, height: 0 };
 
-    // 1. 优先在可见 iframe 中查找匹配的 mark 元素
-    let matchedMark: HTMLElement | null = null;
-    let activeIframe: HTMLElement | null = null;
+    if (iframes.length > 0) {
+      activeIframe = iframes[0] as HTMLIFrameElement;
+      const r = activeIframe.getBoundingClientRect();
+      iframeRect = { top: r.top, left: r.left, width: r.width, height: r.height };
+    }
 
-    for (let i = 0; i < iframes.length; i++) {
-      const ifr = iframes[i] as HTMLIFrameElement;
+    // 1. 如果有鼠标点击事件，先根据点击坐标计算初步基准
+    if (e && typeof e.clientX === 'number' && typeof e.clientY === 'number' && (e.clientX > 0 || e.clientY > 0)) {
+      const isFromIframe = (e.view !== window || (e.target && (e.target as Node).ownerDocument !== document)) && activeIframe;
+      const baseLeft = isFromIframe ? iframeRect.left : 0;
+      const baseTop = isFromIframe ? iframeRect.top : 0;
+      posX = baseLeft + e.clientX;
+      targetTop = baseTop + e.clientY - 14;
+      targetBottom = baseTop + e.clientY + 14;
+    }
+
+    // 2. 通过 rendition.getRange 获取当前划线在可见视图内的精确 client rect
+    if (hl.cfi_range) {
       try {
-        const doc = ifr.contentDocument;
-        if (doc) {
-          let m = doc.querySelector(`mark[data-highlight-id="${hl.id}"]`) as HTMLElement | null;
-          if (!m && hl.text) {
-            const allMarks = doc.querySelectorAll('mark.web-reader-hl');
-            const snippet = hl.text.trim().slice(0, 18);
-            for (let j = 0; j < allMarks.length; j++) {
-              if (allMarks[j].textContent?.includes(snippet)) {
-                m = allMarks[j] as HTMLElement;
+        const range = renditionRef.current?.getRange(hl.cfi_range);
+        if (range) {
+          const rects = range.getClientRects();
+          const doc = range.startContainer?.ownerDocument || range.commonAncestorContainer?.ownerDocument;
+          const ifrEl = (doc?.defaultView?.frameElement || activeIframe) as HTMLElement | null;
+          const ifrR = ifrEl ? ifrEl.getBoundingClientRect() : iframeRect;
+
+          // 找出当前点击位置所在行或当前可见屏幕列范围内的 rect
+          let bestRect: DOMRect | null = null;
+          for (let i = 0; i < rects.length; i++) {
+            const r = rects[i];
+            if (r.width > 0 && r.height > 0) {
+              if (e && e.clientX >= r.left - 8 && e.clientX <= r.right + 8) {
+                bestRect = r;
                 break;
+              }
+              if (!bestRect && ifrEl && r.left >= 0 && r.left < ifrEl.clientWidth) {
+                bestRect = r;
               }
             }
           }
-          if (m) {
-            matchedMark = m;
-            activeIframe = ifr;
-            break;
+          if (!bestRect && rects.length > 0) {
+            bestRect = rects[0];
+          }
+
+          if (bestRect && (bestRect.width > 0 || bestRect.height > 0)) {
+            posX = ifrR.left + bestRect.left + bestRect.width / 2;
+            targetTop = ifrR.top + bestRect.top;
+            targetBottom = ifrR.top + bestRect.bottom;
           }
         }
       } catch {}
     }
 
-    if (matchedMark && activeIframe) {
-      const iframeRect = activeIframe.getBoundingClientRect();
-      const rect = matchedMark.getBoundingClientRect();
-      if (rect.width > 0 || rect.height > 0) {
-        posX = iframeRect.left + rect.left + rect.width / 2;
-        targetTop = iframeRect.top + rect.top;
-        targetBottom = iframeRect.top + rect.bottom;
-      }
-    }
-
-    // 2. 若未匹配到 mark，尝试通过 rendition.getRange 精准获取
-    if (!posX && hl.cfi_range) {
+    // 3. 回退：通过 findRangeByText 在当前章节 DOM 中匹配文本坐标
+    if (!posX && hl.text && activeIframe?.contentDocument?.body) {
       try {
-        const range = renditionRef.current?.getRange(hl.cfi_range);
-        if (range) {
-          const doc = range.startContainer?.ownerDocument || range.commonAncestorContainer?.ownerDocument;
-          let ifrEl: HTMLElement | null = null;
-
-          if (doc?.defaultView?.frameElement) {
-            ifrEl = doc.defaultView.frameElement as HTMLElement;
-          } else if (doc) {
-            for (let i = 0; i < iframes.length; i++) {
-              const ifr = iframes[i] as HTMLIFrameElement;
-              try {
-                if (ifr.contentDocument === doc || ifr.contentWindow === doc.defaultView) {
-                  ifrEl = ifr;
-                  break;
-                }
-              } catch {}
-            }
-          }
-
-          const iframeRect = ifrEl
-            ? ifrEl.getBoundingClientRect()
-            : (viewerRef.current?.getBoundingClientRect() || { top: 0, left: 0 });
-          const rect = range.getBoundingClientRect();
-
+        const textRange = findRangeByText(activeIframe.contentDocument.body, hl.text);
+        if (textRange) {
+          const rect = textRange.getBoundingClientRect();
           if (rect.width > 0 || rect.height > 0) {
             posX = iframeRect.left + rect.left + rect.width / 2;
             targetTop = iframeRect.top + rect.top;
@@ -241,34 +330,14 @@ export default function BookReaderPage() {
       } catch {}
     }
 
-    // 3. 如果仍未获取，回退到遍历匹配事件目标
-    if (!posX && e?.target) {
-      const targetEl = e.target as Element;
-      const doc = targetEl.ownerDocument;
-      let ifrEl: HTMLElement | null = null;
-
-      if (doc?.defaultView?.frameElement) {
-        ifrEl = doc.defaultView.frameElement as HTMLElement;
-      } else if (doc) {
-        for (let i = 0; i < iframes.length; i++) {
-          const ifr = iframes[i] as HTMLIFrameElement;
-          try {
-            if (ifr.contentDocument === doc || ifr.contentWindow === doc.defaultView) {
-              ifrEl = ifr;
-              break;
-            }
-          } catch {}
-        }
+    // 4. 终极兜底：如果依然无法计算坐标，在阅读器卡片中央偏上展示
+    if (!posX) {
+      const cardRect = viewerRef.current?.getBoundingClientRect();
+      if (cardRect) {
+        posX = cardRect.left + cardRect.width / 2;
+        targetTop = cardRect.top + cardRect.height * 0.35;
+        targetBottom = targetTop + 40;
       }
-
-      const iframeRect = ifrEl
-        ? ifrEl.getBoundingClientRect()
-        : (viewerRef.current?.getBoundingClientRect() || { top: 0, left: 0 });
-      const targetRect = targetEl.getBoundingClientRect();
-
-      posX = iframeRect.left + targetRect.left + targetRect.width / 2;
-      targetTop = iframeRect.top + targetRect.top;
-      targetBottom = iframeRect.top + targetRect.bottom;
     }
 
     // 微信读书逻辑：顶部空间不足时翻转到正下方，否则在正上方居中
@@ -284,34 +353,183 @@ export default function BookReaderPage() {
     }
   }, []);
 
+// 智能高精度文本范围查找：在 DOM 树中定位纯文本节点，确保 Range 起止都在 TEXT_NODE 上，生成精准的多行 ClientRects
+function findRangeByText(root: Node, textToFind: string): Range | null {
+  if (!textToFind || !textToFind.trim()) return null;
+  const doc = root.ownerDocument || (root.nodeType === Node.DOCUMENT_NODE ? (root as Document) : document);
+
+  const normalize = (s: string) =>
+    s
+      .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
+      .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
+      .replace(/[\u2013\u2014]/g, '-')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const searchNorm = normalize(textToFind);
+  if (!searchNorm) return null;
+
+  // 遍历所有非空的 TEXT_NODE，过滤掉 script/style/svg 标签
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (node: Node) => {
+      const val = node.nodeValue || '';
+      if (!val) return NodeFilter.FILTER_REJECT;
+      const parent = node.parentElement;
+      if (parent && (parent.tagName === 'SCRIPT' || parent.tagName === 'STYLE' || parent.tagName === 'SVG')) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+
+  let fullText = '';
+  const nodeOffsets: { node: Text; start: number; end: number; rawText: string }[] = [];
+
+  let currentNode = walker.nextNode();
+  while (currentNode) {
+    const textNode = currentNode as Text;
+    const val = textNode.nodeValue || '';
+    if (val.length > 0) {
+      nodeOffsets.push({
+        node: textNode,
+        start: fullText.length,
+        end: fullText.length + val.length,
+        rawText: val,
+      });
+      fullText += val;
+    }
+    currentNode = walker.nextNode();
+  }
+
+  if (fullText.length === 0 || nodeOffsets.length === 0) return null;
+
+  let matchStart = -1;
+  let matchEnd = -1;
+
+  // 1. 直接全字符串精确查找
+  const directIdx = fullText.indexOf(textToFind);
+  if (directIdx !== -1) {
+    matchStart = directIdx;
+    matchEnd = directIdx + textToFind.length;
+  }
+
+  // 2. 如果直接查找失败，使用去标点/空白归一化查找
+  if (matchStart === -1) {
+    const normFull = normalize(fullText);
+    const normIdx = normFull.indexOf(searchNorm);
+    if (normIdx !== -1) {
+      const prefix = searchNorm.slice(0, Math.min(25, searchNorm.length));
+      for (let i = 0; i <= fullText.length - 1; i++) {
+        if (normalize(fullText.slice(i, i + prefix.length + 15)).startsWith(prefix)) {
+          matchStart = i;
+          const suffix = searchNorm.slice(-Math.min(25, searchNorm.length));
+          for (let j = matchStart + searchNorm.length - 15; j <= fullText.length; j++) {
+            if (normalize(fullText.slice(matchStart, j)).endsWith(suffix)) {
+              matchEnd = j;
+              break;
+            }
+          }
+          if (matchEnd === -1) {
+            matchEnd = Math.min(fullText.length, matchStart + textToFind.length);
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  // 3. 兜底：前缀 15 字符模糊匹配
+  if (matchStart === -1 && textToFind.length >= 10) {
+    const snippet = normalize(textToFind.slice(0, 15));
+    for (let i = 0; i <= fullText.length - 15; i++) {
+      if (normalize(fullText.slice(i, i + 25)).includes(snippet)) {
+        matchStart = i;
+        matchEnd = Math.min(fullText.length, matchStart + textToFind.length);
+        break;
+      }
+    }
+  }
+
+  if (matchStart === -1 || matchEnd <= matchStart) return null;
+
+  // 根据 matchStart 和 matchEnd 精确定位起止 Text 节点及其 offset
+  let startNode: Text | null = null;
+  let startOffset = 0;
+  let endNode: Text | null = null;
+  let endOffset = 0;
+
+  for (const info of nodeOffsets) {
+    if (!startNode && matchStart >= info.start && matchStart < info.end) {
+      startNode = info.node;
+      startOffset = matchStart - info.start;
+    }
+    if (matchEnd > info.start && matchEnd <= info.end) {
+      endNode = info.node;
+      endOffset = matchEnd - info.start;
+    }
+  }
+
+  // 边界保护：若 matchStart 刚好等于最后一个节点的 end
+  if (!startNode && nodeOffsets.length > 0 && matchStart === nodeOffsets[nodeOffsets.length - 1].end) {
+    const last = nodeOffsets[nodeOffsets.length - 1];
+    startNode = last.node;
+    startOffset = last.rawText.length;
+  }
+  // 边界保护：若 matchEnd 刚好等于最后一个节点的 end 或超出
+  if (!endNode && nodeOffsets.length > 0 && matchEnd >= nodeOffsets[nodeOffsets.length - 1].start) {
+    const last = nodeOffsets[nodeOffsets.length - 1];
+    endNode = last.node;
+    endOffset = Math.min(last.rawText.length, matchEnd - last.start);
+  }
+
+  if (startNode && endNode && startNode.nodeType === Node.TEXT_NODE && endNode.nodeType === Node.TEXT_NODE) {
+    const range = doc.createRange();
+    range.setStart(startNode, Math.max(0, Math.min(startOffset, startNode.nodeValue?.length || 0)));
+    range.setEnd(endNode, Math.max(0, Math.min(endOffset, endNode.nodeValue?.length || 0)));
+    if (!range.collapsed) {
+      return range;
+    }
+  }
+
+  return null;
+}
+
   // 辅助函数：使用 EPUB.js 原生 annotations 系统进行非破坏性高亮渲染
   const applyDomHighlight = useCallback((hl: HighlightItem) => {
     if (!renditionRef.current || !hl.cfi_range) return;
     try {
       const rendition = renditionRef.current;
       rendition.annotations.remove(hl.cfi_range, 'highlight');
+      rendition.annotations.remove(hl.cfi_range, 'underline');
 
-      const colorMap: Record<string, string> = {
-        yellow: 'rgba(250, 204, 21, 0.35)',
-        green: 'rgba(74, 222, 128, 0.35)',
-        blue: 'rgba(96, 165, 250, 0.35)',
-        pink: 'rgba(244, 114, 182, 0.35)',
-        purple: 'rgba(192, 132, 252, 0.35)',
+      const colorMap: Record<string, { fill: string; stroke: string }> = {
+        yellow: { fill: '#facc14', stroke: '#FFE600' },
+        green: { fill: '#4ade80', stroke: '#00FF66' },
+        blue: { fill: '#60a5fa', stroke: '#00E5FF' },
+        pink: { fill: '#f472b6', stroke: '#FF00AA' },
+        purple: { fill: '#c084fc', stroke: '#D500FF' },
       };
-      const fillColor = colorMap[hl.color || 'yellow'] || colorMap.yellow;
+      const colors = colorMap[hl.color || 'yellow'] || colorMap.yellow;
 
       rendition.annotations.add(
-        'highlight',
+        'underline',
         hl.cfi_range,
-        { id: hl.id },
+        { id: hl.id, color: hl.color || 'yellow', text: hl.text },
         (e: MouseEvent) => {
-          openToolbarForHighlight(hl, e);
+          const target = e.target as Element | null;
+          const tagName = target?.tagName?.toLowerCase();
+          // 仅当用户精确点击在 SVG 的 rect 或 line 元素上时才触发
+          if (tagName === 'rect' || tagName === 'line') {
+            openToolbarForHighlight(hl, e);
+          }
         },
-        `epubjs-hl hl-${hl.color || 'yellow'}`,
+        `epubjs-hl-${hl.color || 'yellow'}`,
         {
-          fill: fillColor,
-          'fill-opacity': '0.35',
-          'mix-blend-mode': 'screen',
+          fill: colors.fill,
+          'fill-opacity': '0.15',
+          stroke: colors.stroke,
+          'stroke-width': '2.5px',
+          'mix-blend-mode': 'screen'
         }
       );
     } catch (err) {
@@ -336,7 +554,7 @@ export default function BookReaderPage() {
     applyAllHighlightsAndNotes();
   }, [highlights, notes, applyAllHighlightsAndNotes]);
 
-  // 1. 获取书籍详情与标注数据
+  // 1. 获取书籍详情与标注数据（按文档出现顺序自动排序）
   const fetchBookAndAnnotations = useCallback(async () => {
     if (!bookId) return;
     try {
@@ -347,9 +565,9 @@ export default function BookReaderPage() {
         safeFetchJson<NoteItem[]>(`/api/books/${bookId}/notes`),
       ]);
       setBookData(book);
-      setHighlights(hls);
-      setBookmarks(bms);
-      setNotes(nts);
+      setHighlights(hls ? hls.sort((a, b) => compareCfi(a.cfi_range, b.cfi_range)) : []);
+      setBookmarks(bms ? bms.sort((a, b) => compareCfi(a.cfi, b.cfi)) : []);
+      setNotes(nts ? nts.sort((a, b) => compareCfi(a.cfi, b.cfi)) : []);
     } catch (err: any) {
       setError(err.message || 'Failed to load book');
       setLoading(false);
@@ -442,24 +660,28 @@ export default function BookReaderPage() {
           };
         }
 
-        // 暗色主题注入（强制高对比度清晰浅白 #e6edf3，消除 EPUB 自带的深黑内联颜色，规整首字母悬空与段距）
+        // 暗色主题注入（强制高对比度清晰浅白 #f1f5f9，sans-serif 现代无衬线阅读字体 22px / 500 字重，消除 EPUB 自带的深黑内联颜色）
         rendition.themes.register('dark', {
           '*': {
-            'color': '#e6edf3 !important',
+            'color': '#f1f5f9 !important',
+            'font-family': "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji' !important",
+            'font-weight': '500 !important',
           },
           body: {
             background: 'transparent !important',
-            color: '#e6edf3 !important',
-            'font-family': "'Literata', 'Crimson Pro', Georgia, serif !important",
-            'font-size': '21px !important', // 继续增大字号
-            'line-height': '1.75 !important',
+            color: '#f1f5f9 !important',
+            'font-family': "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji' !important",
+            'font-size': '22px !important',
+            'font-weight': '500 !important',
+            'line-height': '1.8 !important',
             padding: '16px 0 !important',
+            'letter-spacing': '0.015em !important',
           },
           // 彻底解决首字下沉 (Drop Cap) 浮动漂移悬空问题
           '.dropcap, .drop-cap, .initial, .first-letter, span[class*="dropcap"], span[class*="initial"], span[class*="lettrine"], [class*="drop-cap"]': {
             'float': 'none !important',
             'display': 'inline !important',
-            'font-size': '1.3em !important',
+            'font-size': '1.25em !important',
             'line-height': '1 !important',
             'vertical-align': 'baseline !important',
             'margin': '0 !important',
@@ -469,6 +691,7 @@ export default function BookReaderPage() {
           // 封面与章节标题强制居中且清除首行缩进
           'h1, h2, h3, h4, h5, h6, .title, .book-title, .chapter-title, .booktitle, [class*="title"]': {
             color: '#ffffff !important',
+            'font-family': "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji' !important",
             'font-weight': '700 !important',
             'text-align': 'center !important',
             'margin-left': 'auto !important',
@@ -479,13 +702,23 @@ export default function BookReaderPage() {
             'width': '100% !important',
             'display': 'block !important',
           },
-          'p, span, div, li, em, strong, b, i, blockquote, dt, dd': {
-            color: '#e6edf3 !important',
-            'line-height': '1.75 !important',
+          'p, span, div, li, em, blockquote, dt, dd': {
+            color: '#f1f5f9 !important',
+            'font-family': "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji' !important",
+            'font-weight': '500 !important',
+            'line-height': '1.8 !important',
+          },
+          'strong, b': {
+            color: '#ffffff !important',
+            'font-family': "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji' !important",
+            'font-weight': '700 !important',
           },
           'p': {
-            'margin-bottom': '0.35em !important', // 进一步缩小段落间距
+            'margin-top': '0 !important',
+            'margin-bottom': '0.65em !important',
             'text-align': 'justify !important',
+            'font-size': '22px !important',
+            'font-weight': '500 !important',
           },
           a: {
             color: '#93c5fd !important',
@@ -501,13 +734,20 @@ export default function BookReaderPage() {
           '::selection': {
             background: 'rgba(99, 102, 241, 0.45) !important',
           },
-          // 统一微信读书风格高亮悬停手型与通透下划线
-          '.reader-highlight, .epubjs-hl, svg.epubjs-hl, svg.epubjs-hl *, span.reader-highlight, [class*="reader-highlight"], [class*="epubjs-hl"]': {
+          // 容器 SVG 禁止捕获指针，rect 与 line 允许交互手型
+          'svg.epubjs-annotations, .epubjs-annotations, svg.epubjs-annotations g, .epubjs-annotations g': {
+            'pointer-events': 'none !important',
+          },
+          '.reader-highlight, .epubjs-hl, svg.epubjs-hl, svg.epubjs-hl rect, svg.epubjs-hl line, span.reader-highlight, [class*="reader-highlight"], [class*="epubjs-hl"] rect, [class*="epubjs-hl"] line': {
             'cursor': 'pointer !important',
             'pointer-events': 'auto !important',
           },
         });
         rendition.themes.select('dark');
+        try {
+          rendition.themes.fontSize('22px');
+          rendition.themes.font("-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif");
+        } catch {}
 
         // 恢复最后一次阅读进度（优先使用 localStorage 实时最新进度，兜底使用数据库记录，绝不跳转至书签）
         const localSavedCfi = localStorage.getItem(`reader_last_cfi_${bookId}`);
@@ -548,16 +788,26 @@ export default function BookReaderPage() {
           }
         }, 2500);
 
-        // 目录解析
-        book.loaded.navigation.then((nav) => {
-          if (isMounted && nav?.toc) {
-            const parsedToc: TocItem[] = nav.toc.map((item: any) => ({
-              id: item.id,
-              href: item.href,
-              label: item.label,
-            }));
-            setToc(parsedToc);
+        // 目录解析（多层级递归与扁平转树容错）
+        const extractTocFromNav = (nav: any) => {
+          if (!isMounted) return;
+          const rawToc =
+            nav?.toc ||
+            (Array.isArray(nav) ? nav : []) ||
+            (book as any).navigation?.toc ||
+            (book as any).toc ||
+            [];
+          if (rawToc && rawToc.length > 0) {
+            const parsedToc = parseTocItems(rawToc);
+            if (parsedToc.length > 0) {
+              setToc(parsedToc);
+            }
           }
+        };
+
+        book.loaded.navigation.then(extractTocFromNav).catch(() => {});
+        book.ready.then(() => {
+          extractTocFromNav((book as any).navigation);
         }).catch(() => {});
 
         // 后台生成 Locations (用于计算精确百分比)
@@ -657,18 +907,129 @@ export default function BookReaderPage() {
         rendition.hooks.content.register((contents: any) => {
           if (!contents || !contents.document) return;
 
-          // 1. 动态向 iframe head 注入 EPUB.js annotations SVG 高亮样式与段首气泡样式
+          // 0. 拦截并增强 contents.range，实现对复杂/异常 CFI 的智能文本回退容错，确保高亮 100% 成功渲染
+          const origRange = contents.range.bind(contents);
+          contents.range = function (cfiInput: any, ignoreClass?: string) {
+            const cfiStr = typeof cfiInput === 'string' ? cfiInput : (cfiInput?.str || cfiInput?.toString?.() || '');
+            
+            // 1. 尝试 EPUB.js 原生解析
+            try {
+              const r = origRange(cfiInput, ignoreClass);
+              if (r && !r.collapsed) {
+                const rects = r.getClientRects();
+                if (rects && rects.length > 0) {
+                  return r;
+                }
+              }
+            } catch (err) {
+              // 捕获 EPUB.js 原生解析异常
+            }
+
+            // 2. 原生解析失败：通过文本内容在当前章节 DOM 的纯文本节点中智能定位高精度 Range
+            const allHls = highlightsRef.current || [];
+            const allNotes = notesRef.current || [];
+            const matchedHl = allHls.find((h) => h.cfi_range === cfiStr || (cfiStr && h.cfi_range.includes(cfiStr))) ||
+              allNotes.find((n) => n.cfi === cfiStr || (cfiStr && n.cfi.includes(cfiStr)));
+
+            const searchText = matchedHl ? ((matchedHl as HighlightItem).text || (matchedHl as NoteItem).referenced_text) : null;
+            if (searchText && contents.document?.body) {
+              const foundRange = findRangeByText(contents.document.body, searchText);
+              if (foundRange) return foundRange;
+            }
+
+            // 尝试遍历所有高亮项进行文本匹配
+            for (const hl of allHls) {
+              if (hl.text && contents.document?.body) {
+                const foundRange = findRangeByText(contents.document.body, hl.text);
+                if (foundRange) return foundRange;
+              }
+            }
+
+            // 3. 兜底返回安全的折叠纯文本 Range（0 个 rects），防止 marks-pane 抛出 null 错误，且绝不绘制任何 block 矩形
+            try {
+              const firstTextNode = contents.document?.querySelector('p, div, span, body')?.firstChild;
+              if (firstTextNode && firstTextNode.nodeType === Node.TEXT_NODE) {
+                const safeRange = contents.document.createRange();
+                safeRange.setStart(firstTextNode, 0);
+                safeRange.setEnd(firstTextNode, 0);
+                return safeRange;
+              }
+            } catch {}
+
+            return null;
+          };
+
+          // 1. 动态向 iframe head 注入强制 Sans-serif 字体排版与 EPUB.js annotations SVG 高亮样式
           try {
-            const styleEl = contents.document.createElement('style');
-            styleEl.setAttribute('id', 'epubjs-highlight-cursor-fix');
-            styleEl.textContent = `
-              /* EPUB.js 官方 SVG 注解图层样式 */
+            const doc = contents?.document;
+            if (doc && doc.head) {
+              let styleEl = doc.getElementById('epubjs-forced-typography-and-highlights') as HTMLStyleElement | null;
+              if (!styleEl) {
+                const newStyle = doc.createElement('style') as HTMLStyleElement;
+                newStyle.id = 'epubjs-forced-typography-and-highlights';
+                doc.head.appendChild(newStyle);
+                styleEl = newStyle;
+              }
+              styleEl.textContent = `
+              /* 强制全局无衬线现代阅读字体、22px 舒适大字号与 500 加粗字重 */
+              html, body, div, p, span, a, em, strong, b, i, small, strike, sub, sup,
+              h1, h2, h3, h4, h5, h6, blockquote, pre, code,
+              dl, dt, dd, ol, ul, li, section, article, header, footer, nav,
+              table, tr, td, th, tbody, thead, tfoot,
+              [class], [id] {
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji" !important;
+              }
+              html {
+                font-size: 22px !important;
+              }
+              body {
+                font-size: 22px !important;
+                font-weight: 500 !important;
+                line-height: 1.8 !important;
+                color: #f1f5f9 !important;
+                background-color: transparent !important;
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji" !important;
+                -webkit-font-smoothing: antialiased !important;
+                -moz-osx-font-smoothing: grayscale !important;
+                text-rendering: optimizeLegibility !important;
+                letter-spacing: 0.015em !important;
+              }
+              p, li, dd, dt, blockquote, span, div {
+                font-size: 22px !important;
+                line-height: 1.8 !important;
+                font-weight: 500 !important;
+                color: #f1f5f9 !important;
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji" !important;
+              }
+              p {
+                margin-top: 0 !important;
+                margin-bottom: 0.65em !important;
+              }
+              b, strong {
+                font-weight: 700 !important;
+                color: #ffffff !important;
+              }
+              h1, h2, h3, h4, h5, h6 {
+                color: #ffffff !important;
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji" !important;
+                font-weight: 700 !important;
+                text-align: center !important;
+                text-indent: 0 !important;
+              }
+              h1 { font-size: 1.6em !important; margin: 1em 0 0.6em !important; }
+              h2 { font-size: 1.4em !important; margin: 0.9em 0 0.5em !important; }
+              h3 { font-size: 1.25em !important; margin: 0.8em 0 0.4em !important; }
+              h4, h5, h6 { font-size: 1.1em !important; margin: 0.7em 0 0.3em !important; }
+
+              /* EPUB.js 官方 SVG 注解图层样式 (容器 strict pointer-events: none，鲜艳高饱和底色 + 实体下划线) */
               svg.epubjs-annotations,
-              .epubjs-annotations {
+              .epubjs-annotations,
+              svg.epubjs-annotations g,
+              .epubjs-annotations g {
                 position: absolute !important;
                 top: 0 !important;
                 left: 0 !important;
-                pointer-events: auto !important;
+                pointer-events: none !important;
                 z-index: 10 !important;
               }
               .epubjs-hl,
@@ -676,38 +1037,65 @@ export default function BookReaderPage() {
               [class*="epubjs-hl"] rect {
                 cursor: pointer !important;
                 pointer-events: auto !important;
-                transition: opacity 0.15s ease !important;
+                rx: 3px !important;
+                ry: 3px !important;
+                transition: opacity 0.15s ease, fill-opacity 0.15s ease !important;
+                mix-blend-mode: screen !important;
               }
-              .epubjs-hl:hover rect {
-                opacity: 0.8 !important;
+              [class*="epubjs-hl"]:hover rect {
+                fill-opacity: 0.3 !important;
               }
-              .epubjs-hl.hl-yellow rect, .hl-yellow rect {
-                fill: #facc15 !important;
-                fill-opacity: 0.38 !important;
+              .epubjs-hl line,
+              [class*="epubjs-hl"] line {
+                cursor: pointer !important;
+                pointer-events: auto !important;
+                stroke-width: 3.5px !important;
+                stroke-linecap: round !important;
+                mix-blend-mode: normal !important;
+                opacity: 1.0 !important;
               }
-              .epubjs-hl.hl-green rect, .hl-green rect {
-                fill: #4ade80 !important;
-                fill-opacity: 0.38 !important;
+              [class*="epubjs-hl-yellow"] rect, .hl-yellow rect {
+                fill: #665c19 !important;
+                fill-opacity: 0.8 !important;
               }
-              .epubjs-hl.hl-blue rect, .hl-blue rect {
-                fill: #60a5fa !important;
-                fill-opacity: 0.38 !important;
+              [class*="epubjs-hl-yellow"] line, .hl-yellow line {
+                stroke: #FFE600 !important;
               }
-              .epubjs-hl.hl-pink rect, .hl-pink rect {
-                fill: #f472b6 !important;
-                fill-opacity: 0.38 !important;
+              [class*="epubjs-hl-green"] rect, .hl-green rect {
+                fill: #1b5e34 !important;
+                fill-opacity: 0.8 !important;
               }
-              .epubjs-hl.hl-purple rect, .hl-purple rect {
-                fill: #c084fc !important;
-                fill-opacity: 0.38 !important;
+              [class*="epubjs-hl-green"] line, .hl-green line {
+                stroke: #00FF66 !important;
+              }
+              [class*="epubjs-hl-blue"] rect, .hl-blue rect {
+                fill: #1a4373 !important;
+                fill-opacity: 0.8 !important;
+              }
+              [class*="epubjs-hl-blue"] line, .hl-blue line {
+                stroke: #00E5FF !important;
+              }
+              [class*="epubjs-hl-pink"] rect, .hl-pink rect {
+                fill: #6e1b43 !important;
+                fill-opacity: 0.8 !important;
+              }
+              [class*="epubjs-hl-pink"] line, .hl-pink line {
+                stroke: #FF00AA !important;
+              }
+              [class*="epubjs-hl-purple"] rect, .hl-purple rect {
+                fill: #4a2273 !important;
+                fill-opacity: 0.8 !important;
+              }
+              [class*="epubjs-hl-purple"] line, .hl-purple line {
+                stroke: #D500FF !important;
               }
               .web-reader-hl {
-                background-color: rgba(250, 204, 21, 0.25) !important;
-                border-bottom: 2.5px solid #facc15 !important;
+                background-color: rgba(250, 204, 20, 0.25) !important;
+                border-bottom: 3.5px solid #FFE600 !important;
                 cursor: pointer !important;
               }
             `;
-            contents.document.head?.appendChild(styleEl);
+            }
           } catch {}
 
           // 2. 鼠标悬停已划线区域呈现手型图标（实时几何碰撞检测，100% 绝对生效）
@@ -716,17 +1104,20 @@ export default function BookReaderPage() {
 
             // 若 target 为高亮元素本身
             const target = e.target as Element | null;
+            const tagName = target?.tagName?.toLowerCase();
             if (
+              (tagName === 'rect' || tagName === 'line') &&
               target?.closest?.('.reader-highlight, .epubjs-hl, svg.epubjs-hl, [class*="epubjs-hl"]')
             ) {
               contents.document.body.style.cursor = 'pointer';
               return;
             }
 
-            // 几何碰撞检测：检测鼠标是否位于任何高亮 range 的矩形区域内
+            // 几何碰撞检测：检测鼠标是否位于任何高亮 range 的矩形区域内（严格像素级匹配）
             const mouseX = e.clientX;
             const mouseY = e.clientY;
-            const inHighlight = highlightsRef.current.some((hl) => {
+            const allHls = highlightsRef.current || [];
+            const inHighlight = allHls.some((hl) => {
               try {
                 const range = renditionRef.current?.getRange(hl.cfi_range);
                 if (!range) return false;
@@ -734,10 +1125,12 @@ export default function BookReaderPage() {
                 for (let i = 0; i < rects.length; i++) {
                   const r = rects[i];
                   if (
-                    mouseX >= r.left - 2 &&
-                    mouseX <= r.right + 2 &&
-                    mouseY >= r.top - 2 &&
-                    mouseY <= r.bottom + 2
+                    r.width > 0 &&
+                    r.height > 0 &&
+                    mouseX >= r.left &&
+                    mouseX <= r.right &&
+                    mouseY >= r.top &&
+                    mouseY <= r.bottom
                   ) {
                     return true;
                   }
@@ -801,7 +1194,7 @@ export default function BookReaderPage() {
             contents.window.addEventListener('mouseup', handleMouseUp);
           }
 
-          // 点击空白处取消浮层与关闭侧边栏（若点击的是已有划线区域则唤起对应划线工具栏）
+          // 点击空白处取消浮层与关闭侧边栏（若点击的是已有划线或笔记区域则唤起对应划线工具栏与笔记卡片）
           contents.document.addEventListener('click', (e: MouseEvent) => {
             if (activePanelRef.current !== null) {
               setActivePanel(null);
@@ -809,10 +1202,13 @@ export default function BookReaderPage() {
 
             if (isHighlightClickedRef.current) return;
 
-            // 检查点击位置是否落入已有高亮矩形（处理文字覆盖 SVG 导致的穿透点击）
+            // 检查点击位置是否精确落入已有高亮矩形（严格几何包围盒判定，绝不使用模糊 caret 容错）
             const mouseX = e.clientX;
             const mouseY = e.clientY;
-            const clickedHl = highlightsRef.current.find((hl) => {
+            const allHls = highlightsRef.current || [];
+            const allNotes = notesRef.current || [];
+
+            let clickedHl: HighlightItem | undefined = allHls.find((hl) => {
               try {
                 const range = renditionRef.current?.getRange(hl.cfi_range);
                 if (!range) return false;
@@ -820,10 +1216,12 @@ export default function BookReaderPage() {
                 for (let i = 0; i < rects.length; i++) {
                   const r = rects[i];
                   if (
-                    mouseX >= r.left - 2 &&
-                    mouseX <= r.right + 2 &&
-                    mouseY >= r.top - 2 &&
-                    mouseY <= r.bottom + 2
+                    r.width > 0 &&
+                    r.height > 0 &&
+                    mouseX >= r.left &&
+                    mouseX <= r.right &&
+                    mouseY >= r.top &&
+                    mouseY <= r.bottom
                   ) {
                     return true;
                   }
@@ -832,18 +1230,55 @@ export default function BookReaderPage() {
               return false;
             });
 
+            // 如果在划线列表中未直接命中，检查是否命中附带 Note 的标注区域
+            if (!clickedHl) {
+              for (const note of allNotes) {
+                try {
+                  if (!note.cfi) continue;
+                  const range = renditionRef.current?.getRange(note.cfi);
+                  if (!range) continue;
+                  const rects = range.getClientRects();
+                  for (let i = 0; i < rects.length; i++) {
+                    const r = rects[i];
+                    if (
+                      r.width > 0 &&
+                      r.height > 0 &&
+                      mouseX >= r.left &&
+                      mouseX <= r.right &&
+                      mouseY >= r.top &&
+                      mouseY <= r.bottom
+                    ) {
+                      clickedHl = {
+                        id: (note as any).highlight_id || (note as any).highlightId || note.id,
+                        cfi_range: note.cfi,
+                        text: note.referenced_text,
+                        color: 'yellow',
+                        chapter: note.chapter || null,
+                        percentage: note.percentage || null,
+                        created_at: note.created_at,
+                      };
+                      break;
+                    }
+                  }
+                  if (clickedHl) break;
+                } catch {}
+              }
+            }
+
             if (clickedHl) {
               openToolbarForHighlight(clickedHl, e);
               return;
             }
 
+            // 点击了真正的空白处，重置高亮选中态
+            setActiveHighlightId(null);
             setTimeout(() => {
               if (isHighlightClickedRef.current) return;
               const sel = contents.window?.getSelection();
               if (!sel || sel.isCollapsed || !sel.toString().trim()) {
                 setSelectionPosition(null);
               }
-            }, 30);
+            }, 50);
           });
         });
 
@@ -981,8 +1416,8 @@ export default function BookReaderPage() {
         }),
       });
 
-      setHighlights(prev => [newHl, ...prev]);
-      // 页面即时以 DOM mark 形式高亮并绑定点击回调
+      setHighlights(prev => [...prev, newHl].sort((a, b) => compareCfi(a.cfi_range, b.cfi_range)));
+      // 页面即时高亮并绑定点击回调
       applyDomHighlight(newHl);
       setSelectionPosition(null);
     } catch (e) {
@@ -1001,16 +1436,10 @@ export default function BookReaderPage() {
       });
       setHighlights(prev => prev.map(h => h.id === activeHighlightId ? { ...h, color } : h));
 
-      // 即时更新 DOM mark 样式
-      const iframes = viewerRef.current?.querySelectorAll('iframe') || [];
-      iframes.forEach((ifr) => {
-        const doc = ifr.contentDocument;
-        if (!doc) return;
-        const mark = doc.querySelector(`mark[data-highlight-id="${activeHighlightId}"]`);
-        if (mark) {
-          mark.className = `web-reader-hl hl-${color}`;
-        }
-      });
+      const targetHl = highlights.find(h => h.id === activeHighlightId);
+      if (targetHl) {
+        applyDomHighlight({ ...targetHl, color });
+      }
       setSelectionPosition(null);
     } catch (e) {
       console.error('Failed to update highlight color:', e);
@@ -1022,6 +1451,7 @@ export default function BookReaderPage() {
     try {
       const targetHl = highlights.find(h => h.id === highlightId);
       if (targetHl && renditionRef.current) {
+        renditionRef.current.annotations.remove(targetHl.cfi_range, 'underline');
         renditionRef.current.annotations.remove(targetHl.cfi_range, 'highlight');
       }
 
@@ -1062,7 +1492,7 @@ export default function BookReaderPage() {
             percentage: currentPercentage,
           }),
         });
-        setHighlights(prev => [hl, ...prev]);
+        setHighlights(prev => [...prev, hl].sort((a, b) => compareCfi(a.cfi_range, b.cfi_range)));
         applyDomHighlight(hl);
         hlId = hl.id;
         setActiveHighlightId(hl.id);
@@ -1081,7 +1511,7 @@ export default function BookReaderPage() {
           percentage: currentPercentage,
         }),
       });
-      setNotes(prev => [newNote, ...prev]);
+      setNotes(prev => [...prev, newNote].sort((a, b) => compareCfi(a.cfi, b.cfi)));
     } catch (e) {
       console.error('Failed to save note:', e);
     }
@@ -1115,6 +1545,9 @@ export default function BookReaderPage() {
 // 彻底解决 EPUB.js 在分栏多列模式下因 Range CFI 无法解析导致 scrollLeft 滚回 0 的问题
 function toSingleCfi(cfi: string): string {
   if (!cfi) return '';
+  
+  let singleCfi = cfi;
+
   if (cfi.startsWith('epubcfi(') && cfi.endsWith(')') && cfi.includes(',')) {
     const content = cfi.slice(8, -1);
     const parts = content.split(',');
@@ -1122,15 +1555,31 @@ function toSingleCfi(cfi: string): string {
       const base = parts[0];
       const start = parts[1];
       const cleanBase = base.endsWith('/') ? base.slice(0, -1) : base;
-      const cleanStart = start.startsWith('/') ? start : `/${start}`;
-      return `epubcfi(${cleanBase}${cleanStart})`;
+      let cleanStart = start;
+      if (start.startsWith(':')) {
+        cleanStart = start;
+      } else {
+        cleanStart = start.startsWith('/') ? start : `/${start}`;
+      }
+      singleCfi = `epubcfi(${cleanBase}${cleanStart})`;
     }
   }
-  return cfi;
+
+  // Drop terminal text node segment (odd number) if present to avoid EPUB.js resolution failure
+  // Example: epubcfi(/6/14!/4/2/76/5:0) -> epubcfi(/6/14!/4/2/76)
+  const match = singleCfi.match(/^(epubcfi\(.*)\/(\d+)(:\d+)?\)$/);
+  if (match) {
+    const nodeNum = parseInt(match[2], 10);
+    if (nodeNum % 2 !== 0) {
+      singleCfi = `${match[1]})`;
+    }
+  }
+
+  return singleCfi;
 }
 
   // 统一的划线与笔记高精度分栏跳转定位函数
-  const navigateToHighlightOrNote = useCallback(async (hl: HighlightItem) => {
+  const navigateToHighlightOrNote = useCallback(async (hl: HighlightItem, showToolbar: boolean = true) => {
     if (!renditionRef.current || !hl.cfi_range) return;
     setActivePanel(null);
     setSelectionPosition(null);
@@ -1138,34 +1587,44 @@ function toSingleCfi(cfi: string): string {
     isTurningPageRef.current = false;
 
     const rendition = renditionRef.current;
-    const targetCfi = toSingleCfi(hl.cfi_range);
-    const manager = (rendition as any)?.manager;
-
+    
     console.log('%c[READER-NAV] ==================== 触发跳转 ====================', 'color: #38bdf8; font-weight: bold; font-size: 14px;');
     console.log('[READER-NAV] 1. 目标文本:', hl.text?.slice(0, 60));
     console.log('[READER-NAV] 2. 原始 CFI:', hl.cfi_range);
-    console.log('[READER-NAV] 3. 转换后单点 CFI:', targetCfi);
-    console.log('[READER-NAV] 4. 跳转前 scrollLeft:', manager?.container?.scrollLeft);
 
     try {
+      // Use toSingleCfi to avoid passing Range CFI to display(), 
+      // which corrupts epubjs internal location state and breaks annotations.add()
+      const targetCfi = toSingleCfi(hl.cfi_range);
       const displayResult = await rendition.display(targetCfi);
       console.log('[READER-NAV] 5. display() 执行完毕, 返回:', displayResult);
-      console.log('[READER-NAV] 6. 跳转后 scrollLeft:', manager?.container?.scrollLeft);
-      console.log('[READER-NAV] 7. 当前页面实际 Location:', rendition.currentLocation());
+      
+      // Cross-chapter jump fix: EPUB.js often stops at the beginning of a new chapter
+      // if the layout hasn't fully paginated yet. Wait for layout to settle, then enforce again.
+      setTimeout(() => {
+        if (renditionRef.current) {
+          renditionRef.current.display(targetCfi).catch(() => {});
+        }
+      }, 120);
     } catch (err) {
       console.error('[READER-NAV] display() 执行报错:', err);
     }
 
-    // 2. 等待 DOM 挂载就绪后，在目标划线上方弹出微信读书笔记浮窗
+    // 2. 等待 DOM 挂载就绪后（包括上面的 120ms 二次 display 防抖），仅在有笔记想法时在目标划线上方弹出微信读书笔记浮窗
     setTimeout(() => {
       applyAllHighlightsAndNotes();
-      openToolbarForHighlight(hl);
-    }, 180);
+      if (showToolbar) {
+        openToolbarForHighlight(hl);
+      }
+    }, 280);
   }, [applyAllHighlightsAndNotes, openToolbarForHighlight]);
 
-  // 从侧边栏点击划线：跳转并唤起工具栏
+  // 从侧边栏点击划线：跳转（若无附带 Note 想法则不展示操作浮窗）
   const handleNavigateHighlight = useCallback((hl: HighlightItem) => {
-    navigateToHighlightOrNote(hl);
+    const hasNote = notesRef.current.some(
+      n => (n as any).highlight_id === hl.id || (n as any).highlightId === hl.id || n.cfi === hl.cfi_range || (n.referenced_text && n.referenced_text.trim() === hl.text?.trim())
+    );
+    navigateToHighlightOrNote(hl, hasNote);
   }, [navigateToHighlightOrNote]);
 
   // 从侧边栏点击笔记：跳转并精准唤起微信读书笔记浮窗
@@ -1181,7 +1640,7 @@ function toSingleCfi(cfi: string): string {
       percentage: note.percentage || null,
       created_at: note.created_at,
     };
-    navigateToHighlightOrNote(matchedHl);
+    navigateToHighlightOrNote(matchedHl, true);
   }, [navigateToHighlightOrNote]);
 
   // 跳转到指定 CFI 或 Href
@@ -1189,14 +1648,32 @@ function toSingleCfi(cfi: string): string {
     setSelectionPosition(null);
     setActiveHighlightId(null);
     isTurningPageRef.current = false;
-    renditionRef.current?.display(cfi);
+    
+    if (renditionRef.current) {
+      renditionRef.current.display(cfi).then(() => {
+        setTimeout(() => {
+          if (renditionRef.current) {
+            renditionRef.current.display(cfi).catch(() => {});
+          }
+        }, 120);
+      }).catch(() => {});
+    }
   };
 
   const handleNavigateHref = (href: string) => {
     setSelectionPosition(null);
     setActiveHighlightId(null);
     isTurningPageRef.current = false;
-    renditionRef.current?.display(href);
+    
+    if (renditionRef.current) {
+      renditionRef.current.display(href).then(() => {
+        setTimeout(() => {
+          if (renditionRef.current) {
+            renditionRef.current.display(href).catch(() => {});
+          }
+        }, 120);
+      }).catch(() => {});
+    }
   };
 
   return (
