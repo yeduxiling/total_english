@@ -185,14 +185,43 @@
 
 .lookup-error-state {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
-  padding: 18px 22px;
+  padding: 16px 20px;
   background: rgba(239, 68, 68, 0.12);
   border: 1px solid rgba(239, 68, 68, 0.25);
   border-radius: 12px;
   color: #ef4444;
-  font-size: 15px;
+  font-size: 14px;
+}
+
+.lookup-error-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+
+.lookup-error-body p {
+  margin: 0;
+  word-break: break-word;
+}
+
+.lookup-panel-retry-btn {
+  align-self: flex-start;
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  padding: 4px 12px;
+  font-size: 12.5px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.lookup-panel-retry-btn:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.35);
+  color: #ffffff;
 }
 
 .lookup-result-details {

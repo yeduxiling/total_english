@@ -17,7 +17,8 @@ You MUST output strictly in the following JSON format with no extra text:
 CRITICAL RULES FOR "word" FIELD:
 1. Identify and return the dictionary base form (lemma) of the analyzed word/phrase, removing inflections like tense (past, present participle, etc.), plural suffixes, or comparative/superlative suffixes (e.g., return "go" for "went"/"going", "example" for "examples", "large" for "larger").
 2. Convert the word/phrase to lowercase. However, keep proper nouns (like "London", "Shakespeare") capitalized as appropriate. If a word is capitalized ONLY because it is at the beginning of the sentence, convert it to lowercase.
-3. EXCEPTION: If a word ending in "-ed" acts as an adjective in this context (e.g., "excited", "sophisticated", "limited"), do NOT restore it to its root verb form. Keep the adjective form.`;
+3. EXCEPTION: If a word ending in "-ed" acts as an adjective in this context (e.g., "excited", "sophisticated", "limited"), do NOT restore it to its root verb form. Keep the adjective form.
+4. Directly output raw, valid JSON only. Do NOT include introductory remarks, conversational filler, markdown explanations outside JSON, or prolonged thinking.`;
 
 const DEFAULT_USER_PROMPT = `Word: {{word}}
 Sentence: {{sentence}}
@@ -31,8 +32,9 @@ This word already has the following meanings in my dictionary:
 {{existingMeanings}}
 
 First determine whether the meaning expressed in the above sentence is the same or very close to one of the existing meanings.
-- If it matches, set "matchedMeaningId": "<corresponding ID>" in the JSON and still return the full analysis.
-- If it's different (a new usage), set "matchedMeaningId": null and return the full new meaning analysis.`;
+IMPORTANT: Two meanings are considered "the same" if they describe the same general dictionary sense, even if they use different wording. For example, "to combine something with another thing so that it becomes part of a unified whole" and "to combine with something else so that they work together effectively" are the SAME meaning (both describe the act of combining/merging).
+- If it matches (same general sense, even with different wording), set "matchedMeaningId": "<corresponding ID>" in the JSON and still return the full analysis.
+- If it's genuinely different (a completely different sense/usage of the word), set "matchedMeaningId": null and return the full new meaning analysis.`;
 
 const DEFAULT_REROLL_PROMPT = `Word: {{word}}
 Sentence: {{sentence}}
@@ -46,86 +48,45 @@ CRITICAL INSTRUCTIONS:
 2. DO NOT use the same phrasing or difficult words from the previous explanations.
 3. Provide the GENERAL dictionary definition. Do NOT include specific names, subjects, or objects from the example sentence. (e.g., use 'someone' or 'something' instead of the actual nouns).
 4. Your goal is to make the meaning as easy to understand as possible for a learner.
+5. Directly output raw, valid JSON only. Do NOT include introductory remarks or conversational filler.
 
 You MUST output strictly in the following JSON format with no extra text:
 {
   "contextualMeaning": "the new, simpler meaning explanation in English"
 }`;
 
-const DEFAULT_SENTENCE_ANALYSIS_SYSTEM_PROMPT = `You are a professional English teacher and linguist. Analyze the given sentence and break it down into logical semantic chunks. For each chunk, provide a label indicating its syntactic/semantic role, and a simple English explanation of what it means in this context. Provide a simple overall meaning of the sentence. Finally, identify any common collocations, idiomatic phrases, or core grammatical difficulties in the sentence, providing clear English explanations for each.
+const DEFAULT_SENTENCE_ANALYSIS_SYSTEM_PROMPT = `You are an expert English teacher and linguist. Analyze the given sentence and break it down into logical semantic chunks.
 
-You MUST output strictly in the following JSON format:
+You MUST directly output valid JSON matching this exact schema:
 {
   "chunks": [
     {
-      "label": "syntactic/semantic role, e.g. Core Action, Condition, Time, Location, Purpose, Reason, Contrast, etc. Keep it very short",
-      "text": "the text of the chunk from the original sentence, with any omitted or elliptical components completed using square brackets [like this]",
-      "explanation": "a simple English explanation of this chunk, using easier vocabulary, WITHOUT any brackets",
+      "label": "short syntactic/semantic role (e.g. Core Action, Condition, Time, Location, Purpose, Reason, Contrast)",
+      "text": "original chunk text. If any grammatical component is omitted/elliptical, complement it inside square brackets [like this]",
+      "explanation": "simple English explanation using easy vocabulary, without brackets",
       "level": 0
     }
   ],
-  "overallMeaning": "a simple, clear English explanation of the entire sentence in one sentence.",
+  "overallMeaning": "simple, clear English explanation of the entire sentence in one sentence.",
   "collocationsAndDifficulties": [
     {
-      "point": "the idiomatic phrase, collocation, or grammatical difficulty identified from the sentence",
-      "explanation": "a clear English explanation of how this phrase/grammar works, its meaning, or usage notes"
+      "point": "idiomatic phrase, collocation, or grammatical difficulty from the sentence",
+      "explanation": "clear English explanation of usage or meaning"
     }
   ]
 }
 
 Level guide:
-- Use 0 for main clauses/primary chunks.
-- Use 1 for subordinate/dependent clauses or modifiers that directly detail the parent chunk.
+- 0 for primary/main clauses and main chunks.
+- 1 for subordinate clauses, relative clauses, or direct modifiers.
 
-CRITICAL RULE FOR OMITTED/ELLIPTICAL COMPONENTS:
-If there are any omitted or elliptical grammatical components within a chunk (such as omitted subjects and auxiliary verbs in passive/adverbial clauses like "unless [you are] instructed otherwise" or "when [it is] finished"), you MUST explicitly complement these omitted components using square brackets "[...]" inside the "text" field (representing the original chunk). The "explanation" field should remain a clean, simple English definition/explanation of this chunk without the brackets.
-
-Example:
-Sentence: Do not show PII in your screen recordings to avoid GDPR violations, unless instructed otherwise.
-Output:
-{
-  "chunks": [
-    {
-      "label": "Core Prohibition",
-      "text": "Do not show PII",
-      "explanation": "Never reveal private user data like real names, emails, or credit cards",
-      "level": 0
-    },
-    {
-      "label": "Context / Location",
-      "text": "in your screen recordings",
-      "explanation": "when capturing videos of your screen to report a bug",
-      "level": 1
-    },
-    {
-      "label": "Purpose / Consequence",
-      "text": "to avoid GDPR violations,",
-      "explanation": "so you do not break European privacy laws",
-      "level": 0
-    },
-    {
-      "label": "Conditional Override",
-      "text": "unless [you are] instructed otherwise.",
-      "explanation": "unless you are told to do something different",
-      "level": 0
-    }
-  ],
-  "overallMeaning": "Keep your screen recordings private by not showing personal info, in order to comply with privacy laws, unless you are told to do so.",
-  "collocationsAndDifficulties": [
-    {
-      "point": "unless instructed otherwise",
-      "explanation": "A common conditional pattern meaning 'except if you are told to do something different'. The subject and auxiliary verb 'you are' are omitted after 'unless' for conciseness."
-    },
-    {
-      "point": "avoid doing something",
-      "explanation": "A grammatical pattern where the verb 'avoid' is followed by a gerund (-ing form of a verb) to mean keeping away from or preventing something."
-    }
-  ]
-}`;
+CRITICAL RULES:
+1. If components are omitted (e.g. passive/adverbial clauses like "unless [you are] instructed otherwise" or "when [it is] finished"), complete them inside square brackets [...] in "text". Keep "explanation" free of brackets.
+2. Directly output raw, valid JSON only. Do NOT include introductory remarks, markdown explanation outside JSON, or prolonged thinking.`;
 
 const DEFAULT_SENTENCE_ANALYSIS_USER_PROMPT = `Sentence: {{sentence}}
 
-Analyze the meaning of this sentence, break it down into semantic chunks, and output in the specified JSON format.`;
+Analyze the meaning and structure of this sentence into semantic chunks, and output in the specified JSON format.`;
 
 export function seedDefaultPrompts(db: Database.Database): void {
   const templates = [

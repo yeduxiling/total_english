@@ -55,6 +55,7 @@ export function initDatabase(): void {
       added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (meaning_id) REFERENCES meanings(id) ON DELETE CASCADE
     );
+    CREATE INDEX IF NOT EXISTS idx_examples_sentence ON examples(sentence);
 
     DROP TABLE IF EXISTS word_tags;
     DROP TABLE IF EXISTS meaning_tags;

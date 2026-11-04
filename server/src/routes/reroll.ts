@@ -43,7 +43,7 @@ router.post('/', async (req, res) => {
         { role: 'user', content: userPrompt },
       ],
       temperature: 0.7, // 稍微调高温度增加多样性
-      max_tokens: 500,
+      max_tokens: 2048,
     };
 
     const rawContent = await callLlmWithRetry({

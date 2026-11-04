@@ -14,6 +14,7 @@ import tagsRouter from './routes/tags.js';
 import booksRouter from './routes/books.js';
 import bookAnnotationsRouter from './routes/bookAnnotations.js';
 import { webpagesRouter } from './routes/webpages.js';
+import utilsRouter from './routes/utils.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -35,6 +36,8 @@ app.use('/api/reroll', rerollRouter);
 app.use('/api/review', reviewRouter);
 app.use('/api/tts', ttsRouter);
 app.use('/api/sentences', sentenceRouter);
+app.use('/api/sentence', sentenceRouter);
+app.use('/api/utils', utilsRouter);
 app.use('/api/express', expressRouter);
 app.use('/api/tags', tagsRouter);
 app.use('/api/books', booksRouter);

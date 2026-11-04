@@ -68,6 +68,12 @@ export function parseLlmResponse<T>(rawContent: string, fallbackKey?: keyof T): 
   }
   let jsonStr = rawContent.trim();
 
+  // 0. 剥离推理模型（如 DeepSeek-R1, QwQ 等）的思考链内容 <think>...</think>
+  jsonStr = jsonStr.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  if (jsonStr.startsWith('<think>')) {
+    jsonStr = jsonStr.replace(/^<think>[\s\S]*?(?:<\/think>|$)/gi, '').trim();
+  }
+
   // 1. 定位并剥离 Markdown 包装，去除前导多余文本与后导标记 (无需成对出现)
   const startIdx = jsonStr.indexOf('```');
   if (startIdx !== -1) {
@@ -77,6 +83,19 @@ export function parseLlmResponse<T>(rawContent: string, fallbackKey?: keyof T): 
     jsonStr = jsonStr.replace(/^```(?:json)?\s*/i, '');
     // 清除可能存在的末尾单边或成对的 ``` 标记
     jsonStr = jsonStr.replace(/\s*```$/i, '');
+  } else if (!jsonStr.startsWith('{') && !jsonStr.startsWith('[')) {
+    // 1.5 若无 markdown 标记但有前导闲聊，定位首个 { 或 [
+    const firstBrace = jsonStr.indexOf('{');
+    const firstBracket = jsonStr.indexOf('[');
+    let startPos = -1;
+    if (firstBrace !== -1 && firstBracket !== -1) {
+      startPos = Math.min(firstBrace, firstBracket);
+    } else {
+      startPos = Math.max(firstBrace, firstBracket);
+    }
+    if (startPos !== -1) {
+      jsonStr = jsonStr.substring(startPos);
+    }
   }
 
   // 2. 尝试常规解析

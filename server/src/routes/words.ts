@@ -310,25 +310,71 @@ router.post('/meanings/:meaningId/examples', (req, res) => {
   const { sentence, source } = req.body;
 
   if (!sentence) {
-    return res.status(400).json({ error: '缺少 sentence 字段' });
+    return res.status(400).json({ error: 'Missing sentence field' });
   }
 
   const db = getDb();
-  const exampleId = uuidv4();
-
-  const transaction = db.transaction(() => {
-    db.prepare(`INSERT INTO examples (id, meaning_id, sentence, source) VALUES (?, ?, ?, ?)`).run(exampleId, meaningId, sentence, source || null);
-
-    // 更新词条的 updated_at
-    const meaning = db.prepare('SELECT word_id FROM meanings WHERE id = ?').get(meaningId) as any;
-    if (meaning) {
-      db.prepare('UPDATE words SET updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(meaning.word_id);
-    }
-  });
 
   try {
-    transaction();
-    res.status(201).json({ id: exampleId, message: '例句添加成功' });
+    // Check for duplicate sentence under this meaning
+    const existingExample = db.prepare(
+      'SELECT id FROM examples WHERE meaning_id = ? AND sentence = ?'
+    ).get(meaningId, sentence) as any;
+
+    let isDuplicate = false;
+    let exampleId: string;
+
+    if (existingExample) {
+      isDuplicate = true;
+      exampleId = existingExample.id;
+    } else {
+      exampleId = uuidv4();
+
+      const transaction = db.transaction(() => {
+        db.prepare('INSERT INTO examples (id, meaning_id, sentence, source) VALUES (?, ?, ?, ?)').run(exampleId, meaningId, sentence, source || null);
+
+        // 更新词条的 updated_at
+        const meaning = db.prepare('SELECT word_id FROM meanings WHERE id = ?').get(meaningId) as any;
+        if (meaning) {
+          db.prepare('UPDATE words SET updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(meaning.word_id);
+        }
+      });
+
+      transaction();
+    }
+
+    // Return full chunk data
+    const meaningRow = db.prepare(`
+      SELECT m.id AS meaning_id, m.word_id, m.contextual_meaning, m.synonyms, m.collocations,
+             w.word, w.phonetic, w.part_of_speech
+      FROM meanings m
+      JOIN words w ON m.word_id = w.id
+      WHERE m.id = ?
+    `).get(meaningId) as any;
+
+    const examples = db.prepare(
+      'SELECT id, sentence, source, added_at FROM examples WHERE meaning_id = ? ORDER BY added_at'
+    ).all(meaningId) as any[];
+
+    const chunk = meaningRow ? {
+      meaning_id: meaningRow.meaning_id,
+      word_id: meaningRow.word_id,
+      word: meaningRow.word,
+      phonetic: meaningRow.phonetic,
+      part_of_speech: meaningRow.part_of_speech,
+      contextual_meaning: meaningRow.contextual_meaning,
+      synonyms: meaningRow.synonyms ? JSON.parse(meaningRow.synonyms) : [],
+      collocations: meaningRow.collocations ? JSON.parse(meaningRow.collocations) : [],
+      example_count: examples.length,
+      examples,
+    } : null;
+
+    res.status(isDuplicate ? 200 : 201).json({
+      id: exampleId,
+      message: isDuplicate ? 'This example sentence already exists in this meaning' : 'Example added successfully',
+      isDuplicate,
+      chunk,
+    });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

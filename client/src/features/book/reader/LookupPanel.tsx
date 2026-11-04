@@ -13,11 +13,35 @@ interface LookupResult {
   matchedMeaningId: string | null;
 }
 
+interface SavedChunkData {
+  meaning_id: string;
+  word_id: number;
+  word: string;
+  phonetic: string;
+  part_of_speech: string;
+  contextual_meaning: string;
+  synonyms: string[];
+  collocations: string[];
+  example_count: number;
+  examples: { id: string; sentence: string; source: string | null; added_at: string }[];
+}
+
+interface SaveExampleResponse {
+  id: string;
+  message: string;
+  isDuplicate: boolean;
+  chunk: SavedChunkData | null;
+}
+
 interface LookupResponse {
   result: LookupResult;
   isExistingWord: boolean;
   existingWordId: number | null;
   rawResponse: string;
+  isExistingExample?: boolean;
+  existingChunk?: SavedChunkData | null;
+  variants?: string[];
+  source?: string;
 }
 
 interface LookupPanelProps {
@@ -43,6 +67,8 @@ export default function LookupPanel({
   const [response, setResponse] = useState<LookupResponse | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [savedChunk, setSavedChunk] = useState<SavedChunkData | null>(null);
+  const [saveDuplicate, setSaveDuplicate] = useState(false);
 
   // Reroll 释义变体状态
   const [meaningVariants, setMeaningVariants] = useState<string[]>([]);
@@ -58,6 +84,8 @@ export default function LookupPanel({
     setResponse(null);
     setError('');
     setSaved(false);
+    setSavedChunk(null);
+    setSaveDuplicate(false);
     setMeaningVariants([]);
     setCurrentVariantIndex(0);
 
@@ -146,10 +174,15 @@ export default function LookupPanel({
         body: JSON.stringify({ word: cleanWord, sentence: contextSentence.trim() }),
       });
       setResponse(data);
-      if (data?.result?.contextualMeaning) {
+      if (data.isExistingExample) {
+        setSaved(true);
+        setSaveDuplicate(true);
+        setSavedChunk(null);
+        setMeaningVariants(data.variants && data.variants.length > 0 ? data.variants : [data.result.contextualMeaning]);
+      } else if (data?.result?.contextualMeaning) {
         setMeaningVariants([data.result.contextualMeaning]);
-        setCurrentVariantIndex(0);
       }
+      setCurrentVariantIndex(0);
     } catch (err: any) {
       setError(err.message || 'Lookup failed');
     } finally {
@@ -224,11 +257,13 @@ export default function LookupPanel({
       const sourceTag = bookTitle ? `Book: ${bookTitle}` : 'Book';
 
       if (isExistingWord && result.matchedMeaningId) {
-        await safeFetchJson(`/api/words/meanings/${result.matchedMeaningId}/examples`, {
+        const saveRes = await safeFetchJson<SaveExampleResponse>(`/api/words/meanings/${result.matchedMeaningId}/examples`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ sentence: fullSentence, source: sourceTag }),
         });
+        if (saveRes.chunk) setSavedChunk(saveRes.chunk);
+        if (saveRes.isDuplicate) setSaveDuplicate(true);
       } else if (isExistingWord && !result.matchedMeaningId) {
         await safeFetchJson(`/api/words/${existingWordId}/meanings`, {
           method: 'POST',
@@ -363,12 +398,42 @@ export default function LookupPanel({
           {error && (
             <div className="lookup-error-state">
               <span>⚠️</span>
-              <p>{error}</p>
+              <div className="lookup-error-body">
+                <p>{error}</p>
+                <button
+                  type="button"
+                  className="lookup-panel-retry-btn"
+                  onClick={() => executeLookup(targetWord, sentenceContext)}
+                  disabled={loading}
+                >
+                  🔄 Retry
+                </button>
+              </div>
             </div>
           )}
 
           {r && !loading && (
             <div className="lookup-result-details">
+              {/* Status */}
+              {response?.isExistingWord && (
+                <div style={{
+                  padding: '8px 12px',
+                  borderRadius: '6px',
+                  fontSize: '13px',
+                  fontWeight: 500,
+                  marginBottom: '14px',
+                  background: response.isExistingExample ? '#fffbeb' : r.matchedMeaningId ? '#eff6ff' : '#f0fdf4',
+                  color: response.isExistingExample ? '#b45309' : r.matchedMeaningId ? '#1d4ed8' : '#15803d',
+                  border: response.isExistingExample ? '1px solid #fef3c7' : r.matchedMeaningId ? '1px solid #dbeafe' : '1px solid #dcfce7',
+                }}>
+                  {response.isExistingExample
+                    ? '⚠️ This example sentence already exists in your dictionary'
+                    : r.matchedMeaningId
+                    ? '📌 Existing meaning matched — example sentence will be added'
+                    : '✨ New meaning discovered for this word'}
+                </div>
+              )}
+
               {/* Word & Phonetic */}
               <div className="lookup-hero-row">
                 <div className="lookup-word-col">
@@ -409,16 +474,18 @@ export default function LookupPanel({
                         </button>
                       </div>
                     )}
-                    <button
-                      type="button"
-                      className={`lookup-reroll-btn ${isRerolling ? 'loading' : ''}`}
-                      onClick={handleReroll}
-                      disabled={isRerolling}
-                      title="Roll a new contextual explanation"
-                    >
-                      <span className="reroll-icon">🎲</span>
-                      <span>{isRerolling ? 'Rolling...' : 'Roll'}</span>
-                    </button>
+                    {!response?.isExistingExample && (
+                      <button
+                        type="button"
+                        className={`lookup-reroll-btn ${isRerolling ? 'loading' : ''}`}
+                        onClick={handleReroll}
+                        disabled={isRerolling}
+                        title="Roll a new contextual explanation"
+                      >
+                        <span className="reroll-icon">🎲</span>
+                        <span>{isRerolling ? 'Rolling...' : 'Roll'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -473,8 +540,33 @@ export default function LookupPanel({
                 {saving ? 'Saving...' : '📖 Save to Dictionary'}
               </button>
             ) : (
-              <div className="lookup-saved-success">
-                <span>✅ Saved to Dictionary</span>
+              <div style={{ width: '100%' }}>
+                <div className="lookup-saved-success">
+                  <span>{saveDuplicate ? 'ℹ️ Already in Dictionary' : '✅ Saved to Dictionary'}</span>
+                </div>
+                {savedChunk && !response?.isExistingExample && (
+                  <div style={{ marginTop: '12px', padding: '12px', background: 'var(--bg-secondary, #f8f9fa)', borderRadius: '8px' }}>
+                    {saveDuplicate && (
+                      <div style={{ marginBottom: '10px', padding: '6px 10px', background: '#fff3cd', borderRadius: '6px', fontSize: '12px', color: '#856404' }}>
+                        ⚠️ This example sentence already exists in this meaning chunk.
+                      </div>
+                    )}
+                    <div style={{ marginBottom: '6px', fontSize: '12px', color: 'var(--text-secondary, #6b7280)' }}>
+                      Meaning chunk updated — {savedChunk.example_count} encounter{savedChunk.example_count !== 1 ? 's' : ''} total
+                    </div>
+                    <div style={{ fontWeight: 600, marginBottom: '10px', fontSize: '13px' }}>
+                      {savedChunk.contextual_meaning}
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      {savedChunk.examples.map((ex) => (
+                        <div key={ex.id} style={{ padding: '6px 10px', background: 'var(--bg-primary, white)', borderRadius: '6px', fontSize: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '6px' }}>
+                          <span className="font-english" style={{ flex: 1 }}>{ex.sentence}</span>
+                          {ex.source && <span style={{ fontSize: '10px', color: 'var(--text-tertiary, #9ca3af)', whiteSpace: 'nowrap' }}>{ex.source}</span>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

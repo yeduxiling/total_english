@@ -135,11 +135,53 @@ export default function SentenceAnalysisPanel({
   const getBadgeColorClass = (label: string | undefined): string => {
     if (!label) return 'badge-secondary';
     const l = label.toLowerCase();
-    if (l.includes('prohibition') || l.includes('negation') || l.includes('avoid')) return 'badge-danger';
-    if (l.includes('core') || l.includes('action') || l.includes('subject') || l.includes('main')) return 'badge-primary';
-    if (l.includes('condition') || l.includes('if') || l.includes('unless') || l.includes('modifier') || l.includes('descriptive')) return 'badge-warning';
-    if (l.includes('purpose') || l.includes('consequence') || l.includes('result') || l.includes('evaluative') || l.includes('addition')) return 'badge-info';
-    if (l.includes('context') || l.includes('location') || l.includes('time')) return 'badge-success';
+    if (
+      l.includes('contrast') ||
+      l.includes('concession') ||
+      l.includes('prohibition') ||
+      l.includes('negation') ||
+      l.includes('avoid') ||
+      l.includes('exception')
+    ) {
+      return 'badge-danger';
+    }
+    if (
+      l.includes('core') ||
+      l.includes('action') ||
+      l.includes('subject') ||
+      l.includes('predicate') ||
+      l.includes('main')
+    ) {
+      return 'badge-primary';
+    }
+    if (
+      l.includes('condition') ||
+      l.includes('if') ||
+      l.includes('unless') ||
+      l.includes('hypothetical')
+    ) {
+      return 'badge-warning';
+    }
+    if (
+      l.includes('purpose') ||
+      l.includes('consequence') ||
+      l.includes('result') ||
+      l.includes('reason') ||
+      l.includes('cause') ||
+      l.includes('addition') ||
+      l.includes('evaluative')
+    ) {
+      return 'badge-info';
+    }
+    if (
+      l.includes('context') ||
+      l.includes('location') ||
+      l.includes('time') ||
+      l.includes('place') ||
+      l.includes('setting')
+    ) {
+      return 'badge-success';
+    }
     return 'badge-secondary';
   };
 

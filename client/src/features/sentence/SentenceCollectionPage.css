@@ -459,41 +459,49 @@
 }
 
 .mini-chunk-badge {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   font-size: 10px;
-  font-weight: var(--font-bold);
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  line-height: 1;
+  border-radius: var(--radius-sm, 4px);
+  line-height: 1.2;
   width: fit-content;
+  border: 1px solid transparent;
 }
 
-/* Badge colors (synced with SentenceAnalysisPage) */
+/* Badge colors (synced with SentenceAnalysisPage, WCAG 2.1 AA) */
 .mini-chunk-badge.badge-primary {
-  background: rgba(99, 102, 241, 0.08);
-  color: var(--color-accent);
+  background-color: #e0e7ff;
+  color: #3730a3;
+  border-color: rgba(99, 102, 241, 0.25);
 }
 .mini-chunk-badge.badge-danger {
-  background: rgba(239, 68, 68, 0.08);
-  color: var(--color-danger, #ef4444);
+  background-color: #fee2e2;
+  color: #b91c1c;
+  border-color: rgba(239, 68, 68, 0.25);
 }
 .mini-chunk-badge.badge-warning {
-  background: rgba(245, 158, 11, 0.08);
-  color: #d97706;
+  background-color: #fef3c7;
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.25);
 }
 .mini-chunk-badge.badge-info {
-  background: rgba(6, 182, 212, 0.08);
-  color: #0891b2;
+  background-color: #cffafe;
+  color: #0e7490;
+  border-color: rgba(6, 182, 212, 0.25);
 }
 .mini-chunk-badge.badge-success {
-  background: rgba(16, 185, 129, 0.08);
-  color: #059669;
+  background-color: #d1fae5;
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.25);
 }
 .mini-chunk-badge.badge-secondary {
-  background: var(--color-bg-input);
-  color: var(--color-text-secondary);
+  background-color: #e2e8f0;
+  color: #334155;
+  border-color: rgba(100, 116, 139, 0.25);
 }
 
 .mini-chunk-text {

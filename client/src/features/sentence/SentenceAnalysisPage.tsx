@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import SpeakButton from '../../components/SpeakButton/SpeakButton.js';
 import { safeFetchJson } from '../../utils/api.js';
+import { requestFormatText } from '../../utils/textFormatter.js';
 import './SentenceAnalysisPage.css';
 
 interface Chunk {
@@ -39,10 +40,34 @@ export default function SentenceAnalysisPage() {
   const [error, setError] = useState('');
   const [analysisResult, setAnalysisResult] = useState<AnalysisResponse | null>(null);
 
+  // 格式整理反馈提示状态（粘贴自动触发）
+  const [formatFeedback, setFormatFeedback] = useState<{ message: string; type: 'success' | 'info' } | null>(null);
+
   // 收藏状态
   const [isSaved, setIsSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
+
+  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasteText = e.clipboardData.getData('text');
+    if (!pasteText) return;
+
+    e.preventDefault();
+    const target = e.currentTarget;
+    const start = target.selectionStart ?? 0;
+    const end = target.selectionEnd ?? 0;
+    const currentVal = target.value;
+    const res = await requestFormatText(pasteText);
+    const next = currentVal.substring(0, start) + res.formatted + currentVal.substring(end);
+    setSentence(next);
+    if (res.hasChanges) {
+      setFormatFeedback({ message: `已自动整理剪贴板中的 ${res.changeCount} 处格式问题`, type: 'success' });
+      setTimeout(() => setFormatFeedback(null), 3500);
+    }
+    setTimeout(() => {
+      target.setSelectionRange(start + res.formatted.length, start + res.formatted.length);
+    }, 0);
+  };
 
   const handleAnalyze = async (textToAnalyze?: string) => {
     const targetText = textToAnalyze !== undefined ? textToAnalyze : sentence;
@@ -55,10 +80,17 @@ export default function SentenceAnalysisPage() {
     setSaveSuccessMsg('');
 
     try {
+      // 提交前安全格式清洗
+      const formatRes = await requestFormatText(targetText.trim());
+      const cleanText = formatRes.formatted || targetText.trim();
+      if (cleanText !== targetText) {
+        setSentence(cleanText);
+      }
+
       const data = await safeFetchJson<AnalysisResponse>('/api/sentences/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sentence: targetText.trim() }),
+        body: JSON.stringify({ sentence: cleanText }),
       });
 
       setAnalysisResult(data);
@@ -98,11 +130,53 @@ export default function SentenceAnalysisPage() {
   const getBadgeColorClass = (label: string | undefined): string => {
     if (!label) return 'badge-secondary';
     const l = label.toLowerCase();
-    if (l.includes('prohibition') || l.includes('negation') || l.includes('avoid')) return 'badge-danger';
-    if (l.includes('core') || l.includes('action') || l.includes('subject')) return 'badge-primary';
-    if (l.includes('condition') || l.includes('if') || l.includes('unless')) return 'badge-warning';
-    if (l.includes('purpose') || l.includes('consequence') || l.includes('result')) return 'badge-info';
-    if (l.includes('context') || l.includes('location') || l.includes('time')) return 'badge-success';
+    if (
+      l.includes('contrast') ||
+      l.includes('concession') ||
+      l.includes('prohibition') ||
+      l.includes('negation') ||
+      l.includes('avoid') ||
+      l.includes('exception')
+    ) {
+      return 'badge-danger';
+    }
+    if (
+      l.includes('core') ||
+      l.includes('action') ||
+      l.includes('subject') ||
+      l.includes('predicate') ||
+      l.includes('main')
+    ) {
+      return 'badge-primary';
+    }
+    if (
+      l.includes('condition') ||
+      l.includes('if') ||
+      l.includes('unless') ||
+      l.includes('hypothetical')
+    ) {
+      return 'badge-warning';
+    }
+    if (
+      l.includes('purpose') ||
+      l.includes('consequence') ||
+      l.includes('result') ||
+      l.includes('reason') ||
+      l.includes('cause') ||
+      l.includes('addition') ||
+      l.includes('evaluative')
+    ) {
+      return 'badge-info';
+    }
+    if (
+      l.includes('context') ||
+      l.includes('location') ||
+      l.includes('time') ||
+      l.includes('place') ||
+      l.includes('setting')
+    ) {
+      return 'badge-success';
+    }
     return 'badge-secondary';
   };
 
@@ -115,11 +189,21 @@ export default function SentenceAnalysisPage() {
 
       <div className="analysis-card">
         <div className="input-group">
+          <div className="input-header-row">
+            <label className="input-label" htmlFor="sentence-analysis-input">Sentence</label>
+            {formatFeedback && (
+              <span className={`format-feedback-badge ${formatFeedback.type}`}>
+                {formatFeedback.message}
+              </span>
+            )}
+          </div>
           <textarea
+            id="sentence-analysis-input"
             className="sentence-textarea"
             placeholder="Enter an English sentence you want to analyze..."
             value={sentence}
             onChange={(e) => setSentence(e.target.value)}
+            onPaste={handlePaste}
             disabled={loading}
           />
           

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { performLookup } from '../services/lookup.js';
+import { formatText } from '../utils/textFormatter.js';
 
 const router = Router();
 
@@ -12,7 +13,10 @@ router.post('/', async (req, res) => {
   }
 
   try {
-    const result = await performLookup({ word, sentence });
+    // 安全兜底格式清洗
+    const cleanWord = formatText(word).formatted;
+    const cleanSentence = formatText(sentence).formatted;
+    const result = await performLookup({ word: cleanWord, sentence: cleanSentence });
     res.json(result);
   } catch (err: any) {
     console.error('Lookup error:', err.message);

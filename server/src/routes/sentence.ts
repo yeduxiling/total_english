@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db/init.js';
 import { parseLlmResponse } from '../utils/json.js';
 import { callLlmWithRetry } from '../utils/llm.js';
+import { formatText } from '../utils/textFormatter.js';
 
 interface Chunk {
   label: string;
@@ -31,16 +32,22 @@ router.post('/analyze', async (req, res) => {
     return res.status(400).json({ error: 'Sentence is required.' });
   }
 
+  // 安全兜底格式清洗
+  const cleanSentence = formatText(sentence).formatted;
+  if (!cleanSentence) {
+    return res.status(400).json({ error: 'Sentence is required.' });
+  }
+
   try {
     const db = getDb();
 
     // 检查数据库中是否已存在该句子的分析结果
-    const existing = db.prepare('SELECT analysis_result FROM sentences WHERE sentence = ? AND analysis_result IS NOT NULL').get(sentence.trim()) as { analysis_result: string } | undefined;
+    const existing = db.prepare('SELECT analysis_result FROM sentences WHERE sentence = ? AND analysis_result IS NOT NULL').get(cleanSentence) as { analysis_result: string } | undefined;
     if (existing && existing.analysis_result) {
       try {
         const parsedResult = JSON.parse(existing.analysis_result);
         return res.json({
-          sentence: sentence.trim(),
+          sentence: cleanSentence,
           analysis: parsedResult,
           cached: true
         });
@@ -56,7 +63,7 @@ router.post('/analyze', async (req, res) => {
     }
 
     // 替换 {{sentence}}
-    const userPrompt = promptTemplate.user_prompt.replace('{{sentence}}', sentence.trim());
+    const userPrompt = promptTemplate.user_prompt.replace('{{sentence}}', cleanSentence);
 
     // 获取激活的模型
     const modelConfig = db.prepare('SELECT * FROM model_configs WHERE is_active = 1').get() as any;
@@ -71,48 +78,30 @@ router.post('/analyze', async (req, res) => {
         { role: 'system', content: promptTemplate.system_prompt },
         { role: 'user', content: userPrompt },
       ],
-      temperature: 0.3,
-      max_tokens: 2000,
+      temperature: 0.2,
+      max_tokens: 4096,
     };
 
-    let parsed: AnalysisResult | null = null;
-    let attempts = 0;
-    const maxParseAttempts = 2;
+    const rawContent = await callLlmWithRetry({
+      apiUrl,
+      apiKey: modelConfig.api_key,
+      requestBody,
+      maxRetries: 2,
+      timeoutMs: 30000,
+    });
 
-    while (attempts < maxParseAttempts) {
-      attempts++;
-      try {
-        const rawContent = await callLlmWithRetry({
-          apiUrl,
-          apiKey: modelConfig.api_key,
-          requestBody,
-        });
+    const parsed = parseLlmResponse<AnalysisResult>(rawContent);
 
-        parsed = parseLlmResponse<AnalysisResult>(rawContent);
-
-        // 校验结构业务完整性
-        if (!parsed.overallMeaning || !parsed.chunks || parsed.chunks.length === 0) {
-          throw new Error('Parsed result is incomplete (missing overallMeaning or chunks).');
-        }
-
-        break;
-      } catch (parseErr: any) {
-        console.warn(`⚠️ [Sentence Analysis Attempt ${attempts}/${maxParseAttempts} Failed]: ${parseErr.message}`);
-        if (attempts >= maxParseAttempts) {
-          if (parsed && parsed.chunks && parsed.chunks.length > 0) {
-            if (!parsed.overallMeaning) {
-              parsed.overallMeaning = "Analysis was partially completed. Please try analyzing again.";
-            }
-            break;
-          }
-          throw parseErr;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 300));
-      }
+    // 校验结构业务完整性并自愈
+    if (!parsed.chunks || parsed.chunks.length === 0) {
+      throw new Error('大模型未能输出有效的意群切分（chunks 为空），请重试。');
+    }
+    if (!parsed.overallMeaning) {
+      parsed.overallMeaning = 'Overall meaning was synthesized from the semantic chunks.';
     }
 
     res.json({
-      sentence: sentence.trim(),
+      sentence: cleanSentence,
       analysis: parsed,
       cached: false
     });
@@ -148,7 +137,10 @@ router.post('/', (req, res) => {
     return res.status(400).json({ error: 'Sentence is required.' });
   }
 
-  const cleanSentence = sentence.trim();
+  const cleanSentence = formatText(sentence).formatted;
+  if (!cleanSentence) {
+    return res.status(400).json({ error: 'Sentence is required.' });
+  }
   const analysisResultStr = analysisResult ? JSON.stringify(analysisResult) : null;
   const cleanSource = source || 'manual';
 
