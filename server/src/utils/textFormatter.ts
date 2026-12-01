@@ -232,7 +232,7 @@ export function formatText(input: string): FormatResult {
 
   // 1. Clean invisible characters and normalize special spaces / line separators
   const beforeInvisible = text;
-  text = text.replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD\u034F\u180E]/g, '');
+  text = text.replace(/[\p{Cf}\u034F\u180E\uFFFC]/gu, '');
   text = text.replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, ' ');
   text = text.replace(/[\u2028\u2029\u000B\u000C]/g, '\n');
   if (text !== beforeInvisible) {

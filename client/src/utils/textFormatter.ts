@@ -32,7 +32,7 @@ export async function requestFormatText(text: string): Promise<FormatResult> {
     console.warn('Backend format-text failed, falling back to local regex cleanup:', err);
     // 降级基础清洗
     const cleaned = text
-      .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD\u034F\u180E]/g, '')
+      .replace(/[\p{Cf}\u034F\u180E\uFFFC]/gu, '')
       .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
       .replace(/[\u2028\u2029\u000B\u000C]/g, '\n')
       .replace(/([a-zA-Z]+)-\s*[\r\n]+\s*([a-zA-Z]+)/g, '$1$2')
