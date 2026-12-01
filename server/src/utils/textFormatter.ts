@@ -230,10 +230,11 @@ export function formatText(input: string): FormatResult {
 
   let text = input;
 
-  // 1. Clean invisible characters and normalize special spaces
+  // 1. Clean invisible characters and normalize special spaces / line separators
   const beforeInvisible = text;
-  text = text.replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '');
-  text = text.replace(/[\u00A0\u2002\u2003\u3000]/g, ' ');
+  text = text.replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD\u034F\u180E]/g, '');
+  text = text.replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, ' ');
+  text = text.replace(/[\u2028\u2029\u000B\u000C]/g, '\n');
   if (text !== beforeInvisible) {
     changes.push('清除不可见字符与规范化异常空格');
   }
@@ -372,8 +373,11 @@ export function formatText(input: string): FormatResult {
       return tok;
     }
     const lower = tok.toLowerCase();
-    // If already in dictionary (e.g. including, another, became, into, together, understand), keep intact!
-    if (validWordsSet.has(lower)) {
+    // If already in dictionary (or singular form of a ranked plural noun like floorboard/floorboards), keep intact!
+    if (
+      validWordsSet.has(lower) ||
+      (lower.length >= 6 && !lower.endsWith('s') && rankedWordsSet.has(`${lower}s`))
+    ) {
       return tok;
     }
     if (lower.length < 4) {

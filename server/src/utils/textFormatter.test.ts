@@ -278,3 +278,26 @@ test('Acceptance Criteria: Capitalized sticky words split while protecting coine
     assert.strictEqual(formatText(name).formatted, name, `Expected "${name}" to remain unsplit`);
   }
 });
+
+test('Acceptance Criteria: Invisible joiners/separators between words and singular/plural noun preservation', () => {
+  const baseExpected =
+    'Harry walked down the stairs as quietly as possible, though the faces in some of the portraits still turned curiously at the squeak of a floorboard, the rustle of his pyjamas.';
+
+  // Plain sticky "thoughthe" + singular noun "floorboard" preserved
+  assert.strictEqual(
+    formatText(
+      'Harry walked down the stairs as quietly as possible, thoughthe faces in some of the portraits still turned curiously at the squeak of a floorboard, the rustle of his pyjamas.'
+    ).formatted,
+    baseExpected
+  );
+
+  // Word Joiner (\u2060), LRM (\u200E), Line Separator (\u2028) between "though" and "the"
+  assert.strictEqual(
+    formatText(
+      'Harry walked down the stairs as quietly as possible, though\u2060the faces in some of the portraits still turned curiously at the squeak of a floorboard, the rustle of his pyjamas.'
+    ).formatted,
+    baseExpected
+  );
+  assert.strictEqual(formatText('though\u200Ethe').formatted, 'though the');
+  assert.strictEqual(formatText('though\u2028the').formatted, 'though the');
+});
