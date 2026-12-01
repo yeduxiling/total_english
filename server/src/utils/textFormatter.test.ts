@@ -233,3 +233,48 @@ test('Acceptance Criteria: Archaic compound prepositions splitting (thereto -> t
   assert.strictEqual(formatText("therefore").formatted, "therefore");
   assert.strictEqual(formatText("I think, therefore I am.").formatted, "I think, therefore I am.");
 });
+
+test('Acceptance Criteria: Capitalized sticky words split while protecting coined proper nouns', () => {
+  // User screenshot sentence
+  const screenshotInput =
+    'Harryamused himself for a while turning the taps on and off,particularly enjoying the effect of one whose jet bounced offthe surface of the water in large arc';
+  const screenshotExpected =
+    'Harry amused himself for a while turning the taps on and off, particularly enjoying the effect of one whose jet bounced off the surface of the water in large arc';
+  const screenshotRes = formatText(screenshotInput);
+  assert.strictEqual(screenshotRes.formatted, screenshotExpected);
+  assert.strictEqual(screenshotRes.hasChanges, true);
+
+  // Capitalized name + verb/aux and closed-class sentence starters
+  assert.strictEqual(formatText('Harryamused').formatted, 'Harry amused');
+  assert.strictEqual(formatText('Dobbywas').formatted, 'Dobby was');
+  assert.strictEqual(formatText('Hermionesaid').formatted, 'Hermione said');
+  assert.strictEqual(formatText('Harrylooking').formatted, 'Harry looking');
+  assert.strictEqual(formatText('Theboy').formatted, 'The boy');
+  assert.strictEqual(formatText('Hewas').formatted, 'He was');
+  assert.strictEqual(formatText('Inthe').formatted, 'In the');
+  assert.strictEqual(formatText('ofthe').formatted, 'of the');
+  assert.strictEqual(formatText('inthe').formatted, 'in the');
+  assert.strictEqual(formatText('Whenthey').formatted, 'When they');
+  assert.strictEqual(formatText('Aftera').formatted, 'After a');
+
+  // Coined proper nouns and surnames must remain intact
+  const protectedNames = [
+    'Gladrags',
+    'Wizardwear',
+    'Butterbeer',
+    'Mudblood',
+    'Lovegood',
+    'Longbottom',
+    'Winterfell',
+    'Highgarden',
+    'Byfield',
+    'Byman',
+    'Bywater',
+    'Goodspeed',
+    'Goldring',
+    'Blackwing',
+  ];
+  for (const name of protectedNames) {
+    assert.strictEqual(formatText(name).formatted, name, `Expected "${name}" to remain unsplit`);
+  }
+});

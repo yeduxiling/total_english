@@ -70,47 +70,50 @@ export default function LookupPage() {
   const [wordFeedback, setWordFeedback] = useState<{ message: string; type: 'success' | 'info' } | null>(null);
   const [sentenceFeedback, setSentenceFeedback] = useState<{ message: string; type: 'success' | 'info' } | null>(null);
 
-  const handleWordPaste = async (e: React.ClipboardEvent<HTMLInputElement>) => {
+  const applyPasteFormatting = async (
+    e: React.ClipboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+    setter: (value: string) => void,
+    setFeedback: (value: { message: string; type: 'success' | 'info' } | null) => void,
+    feedbackPrefix: string
+  ) => {
     const pasteText = e.clipboardData.getData('text');
-    if (pasteText && (/[a-z][A-Z]/.test(pasteText) || /[\u200B-\u200D\uFEFF\u00A0]/.test(pasteText) || /[\r\n]/.test(pasteText))) {
-      e.preventDefault();
-      const target = e.currentTarget;
-      const start = target.selectionStart ?? 0;
-      const end = target.selectionEnd ?? 0;
-      const currentVal = target.value;
-      const res = await requestFormatText(pasteText);
-      const next = currentVal.substring(0, start) + res.formatted + currentVal.substring(end);
-      setWord(next);
-      if (res.hasChanges) {
-        setWordFeedback({ message: `已自动整理 ${res.changeCount} 处格式问题`, type: 'success' });
-        setTimeout(() => setWordFeedback(null), 3500);
+    if (!pasteText) return;
+
+    e.preventDefault();
+    const target = e.currentTarget;
+    const start = target.selectionStart ?? 0;
+    const end = target.selectionEnd ?? 0;
+    const currentVal = target.value;
+    const res = await requestFormatText(pasteText);
+
+    // Preserve a boundary space only when inserting into non-empty text
+    let formattedChunk = res.formatted;
+    if (currentVal.trim() && formattedChunk) {
+      if (start > 0 && /^\s/.test(pasteText) && !/\s$/.test(currentVal.slice(0, start))) {
+        formattedChunk = ` ${formattedChunk}`;
       }
-      setTimeout(() => {
-        target.setSelectionRange(start + res.formatted.length, start + res.formatted.length);
-      }, 0);
+      if (end < currentVal.length && /\s$/.test(pasteText) && !/^\s/.test(currentVal.slice(end))) {
+        formattedChunk = `${formattedChunk} `;
+      }
     }
+
+    const next = currentVal.substring(0, start) + formattedChunk + currentVal.substring(end);
+    setter(next);
+    if (res.hasChanges) {
+      setFeedback({ message: `${feedbackPrefix} ${res.changeCount} 处格式问题`, type: 'success' });
+      setTimeout(() => setFeedback(null), 3500);
+    }
+    setTimeout(() => {
+      const cursor = start + formattedChunk.length;
+      target.setSelectionRange(cursor, cursor);
+    }, 0);
   };
 
-  const handleSentencePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const pasteText = e.clipboardData.getData('text');
-    if (pasteText && (/[\r\n]/.test(pasteText) || /-[ \t]*[\r\n]/.test(pasteText) || /[\u200B-\u200D\uFEFF\u00A0]/.test(pasteText) || /[a-z][A-Z]/.test(pasteText))) {
-      e.preventDefault();
-      const target = e.currentTarget;
-      const start = target.selectionStart ?? 0;
-      const end = target.selectionEnd ?? 0;
-      const currentVal = target.value;
-      const res = await requestFormatText(pasteText);
-      const next = currentVal.substring(0, start) + res.formatted + currentVal.substring(end);
-      setSentence(next);
-      if (res.hasChanges) {
-        setSentenceFeedback({ message: `已自动整理剪贴板中的 ${res.changeCount} 处格式问题`, type: 'success' });
-        setTimeout(() => setSentenceFeedback(null), 3500);
-      }
-      setTimeout(() => {
-        target.setSelectionRange(start + res.formatted.length, start + res.formatted.length);
-      }, 0);
-    }
-  };
+  const handleWordPaste = (e: React.ClipboardEvent<HTMLInputElement>) =>
+    applyPasteFormatting(e, setWord, setWordFeedback, '已自动整理');
+
+  const handleSentencePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) =>
+    applyPasteFormatting(e, setSentence, setSentenceFeedback, '已自动整理剪贴板中的');
 
   const handleLookup = async () => {
     if (!word.trim() || !sentence.trim()) return;

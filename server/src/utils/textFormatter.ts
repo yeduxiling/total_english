@@ -3,8 +3,80 @@ import { WORDS_RANKED, WORDS_EXTRA } from '../data/words.js';
 // Pre-initialize sets and cost maps
 let isInitialized = false;
 let validWordsSet: Set<string>;
+let rankedWordsSet: Set<string>;
 let wordCosts: Map<string, number>;
 const maxWordLen = 20;
+
+const CAPITALIZED_STARTER_WORDS = new Set([
+  // Articles / determiners
+  'the', 'this', 'that', 'these', 'those', 'some', 'any', 'every', 'each', 'all', 'both',
+  'neither', 'either', 'no', 'such', 'my', 'your', 'his', 'her', 'its', 'our', 'their',
+  // Pronouns / expletives
+  'he', 'she', 'it', 'we', 'you', 'they', 'who', 'whom', 'whose', 'what', 'which',
+  'there', 'here', 'one', 'someone', 'somebody', 'something', 'everyone', 'everybody',
+  'everything', 'anyone', 'anybody', 'anything', 'nobody', 'nothing',
+  // Prepositions
+  'in', 'on', 'at', 'to', 'for', 'of', 'by', 'with', 'from', 'into', 'onto', 'upon',
+  'about', 'above', 'across', 'after', 'against', 'along', 'among', 'around', 'before',
+  'behind', 'below', 'beneath', 'beside', 'between', 'beyond', 'despite', 'during',
+  'except', 'inside', 'near', 'off', 'outside', 'over', 'past', 'since', 'through',
+  'throughout', 'toward', 'towards', 'under', 'underneath', 'until', 'via', 'within', 'without',
+  // Conjunctions / transitions / sentence adverbs
+  'and', 'but', 'or', 'nor', 'so', 'yet', 'if', 'unless', 'although', 'though', 'while',
+  'whereas', 'when', 'whenever', 'where', 'wherever', 'whether', 'because', 'as', 'once',
+  'then', 'now', 'still', 'just', 'only', 'even', 'also', 'never', 'always', 'often',
+  'sometimes', 'usually', 'soon', 'suddenly', 'slowly', 'quickly', 'quietly', 'however',
+  'therefore', 'meanwhile', 'moreover', 'furthermore', 'nevertheless', 'otherwise',
+  'instead', 'indeed', 'perhaps', 'maybe', 'actually', 'finally', 'eventually',
+  'unfortunately', 'fortunately',
+  // Auxiliaries / modals / wh-adverbs
+  'is', 'are', 'was', 'were', 'be', 'been', 'am', 'do', 'does', 'did',
+  'have', 'has', 'had', 'can', 'could', 'will', 'would', 'shall', 'should',
+  'may', 'might', 'must', 'why', 'how',
+]);
+
+const SURNAME_SUFFIX_WORDS = new Set([
+  'wood', 'field', 'man', 'men', 'son', 'ton', 'ford', 'worth', 'wick', 'ham',
+  'ley', 'burn', 'well', 'hill', 'stone', 'shaw', 'croft', 'land', 'berg', 'stein',
+  'holm', 'gard', 'port', 'bridge', 'brook', 'dale', 'mere', 'mont', 'ville', 'burg',
+  'ward', 'water', 'side',
+]);
+
+const CAPITALIZED_CONTINUATION_WORDS = new Set([
+  // Auxiliaries / modals / verbs
+  'is', 'are', 'was', 'were', 'am', 'be', 'been', 'being',
+  'do', 'does', 'did', 'have', 'has', 'had',
+  'will', 'would', 'can', 'could', 'shall', 'should', 'may', 'might', 'must',
+  // Function words / pronouns
+  'the', 'a', 'an', 'and', 'or', 'but', 'if', 'in', 'on', 'at', 'to', 'for', 'of',
+  'by', 'with', 'from', 'into', 'onto', 'upon', 'as', 'not', 'no', 'so', 'than',
+  'that', 'this', 'these', 'those', 'it', 'its', 'he', 'him', 'his', 'she', 'her',
+  'they', 'them', 'their', 'we', 'us', 'our', 'you', 'your', 'who', 'whom', 'whose',
+  'which', 'what', 'when', 'where', 'why', 'how', 'then', 'now', 'also', 'too',
+  'only', 'just', 'even', 'still', 'already', 'never', 'always', 'often',
+  // Common narrative / action verbs (irregular or <5 chars)
+  'said', 'asked', 'told', 'replied', 'thought', 'felt', 'knew', 'saw', 'heard',
+  'went', 'came', 'got', 'made', 'took', 'gave', 'found', 'left', 'kept', 'held',
+  'stood', 'sat', 'ran', 'began', 'seemed', 'looked', 'turned', 'walked', 'tried',
+  'started', 'wanted', 'needed', 'opened', 'closed', 'smiled', 'nodded', 'sighed',
+  'whispered', 'shouted', 'cried', 'laughed', 'watched', 'stared', 'noticed',
+  'realized', 'remembered', 'decided', 'amused',
+]);
+
+const NON_VERB_ED_NOUNS = new Set([
+  'speed', 'steed', 'breed', 'creed', 'greed', 'bleed', 'shred', 'thread', 'spread',
+  'hundred', 'wicked', 'sacred', 'naked', 'beloved', 'ragged', 'rugged', 'dogged',
+  'jagged', 'crooked', 'blessed', 'cursed', 'hatred', 'kindred', 'biped',
+]);
+
+const NON_VERB_ING_WORDS = new Set([
+  'thing', 'nothing', 'anything', 'something', 'everything', 'spring', 'string',
+  'morning', 'evening', 'building', 'wedding', 'feeling', 'meaning', 'ceiling',
+  'viking', 'sterling', 'darling', 'starling', 'shilling', 'herring', 'pudding',
+  'padding', 'bedding', 'funding', 'ending', 'landing', 'standing', 'crossing',
+  'blessing', 'dressing', 'spelling', 'selling', 'telling', 'calling', 'falling',
+  'killing', 'filling', 'rolling', 'bowling', 'mining', 'dining', 'lining', 'timing',
+]);
 
 function initializeDictionary() {
   if (isInitialized) return;
@@ -13,6 +85,7 @@ function initializeDictionary() {
   const extra = WORDS_EXTRA.split('\n');
   
   validWordsSet = new Set<string>();
+  rankedWordsSet = new Set<string>();
   wordCosts = new Map<string, number>();
 
   const N = 80000;
@@ -23,6 +96,7 @@ function initializeDictionary() {
     if (!w) continue;
     validWordsSet.add(w);
     if (i < N) {
+      rankedWordsSet.add(w);
       wordCosts.set(w, Math.log((i + 1) * logN));
     }
   }
@@ -37,14 +111,45 @@ function initializeDictionary() {
     }
   }
 
-  // 排除易导致粘连误伤的古代复合虚词/介词（如 thereto, hereto, whereto, thereat, therefor）
-  const ARCHAIC_COMPOUND_WORDS = ['thereto', 'hereto', 'whereto', 'thereat', 'therefor', 'hereat', 'whereat'];
-  for (const word of ARCHAIC_COMPOUND_WORDS) {
+  // 排除易导致粘连误伤的古代复合虚词/介词（如 thereto, hereto, whereto, thereat, therefor）以及语料库常见粘连脏词
+  const EXCLUDED_STICKY_WORDS = [
+    'thereto', 'hereto', 'whereto', 'thereat', 'therefor', 'hereat', 'whereat',
+    'ofthe', 'inthe', 'tothe', 'onthe', 'forthe', 'fromthe', 'bythe', 'andthe',
+  ];
+  for (const word of EXCLUDED_STICKY_WORDS) {
     validWordsSet.delete(word);
+    rankedWordsSet.delete(word);
     wordCosts.delete(word);
   }
 
   isInitialized = true;
+}
+
+/**
+ * Decide whether a capitalized unknown word (e.g. Harryamused, Theboy) should be split,
+ * while strictly protecting coined/proper nouns (e.g. Gladrags, Wizardwear, Byfield).
+ */
+function shouldSplitCapitalizedToken(pieces: string[]): boolean {
+  if (pieces.length < 2 || pieces.length > 3) return false;
+  if (pieces.some(p => !rankedWordsSet.has(p))) return false;
+
+  const [first, second] = pieces;
+  const starterMatch =
+    CAPITALIZED_STARTER_WORDS.has(first) &&
+    (second.length >= 2 || (second === 'a' && first.length >= 3)) &&
+    !SURNAME_SUFFIX_WORDS.has(second);
+
+  if (starterMatch) return true;
+
+  if (first.length < 2) return false;
+
+  const isContinuationFunctionOrVerb = CAPITALIZED_CONTINUATION_WORDS.has(second);
+  const isInflectedPastVerb =
+    second.length >= 5 && second.endsWith('ed') && !NON_VERB_ED_NOUNS.has(second);
+  const isInflectedParticiple =
+    second.length >= 6 && second.endsWith('ing') && !NON_VERB_ING_WORDS.has(second);
+
+  return isContinuationFunctionOrVerb || isInflectedPastVerb || isInflectedParticiple;
 }
 
 export interface FormatResult {
@@ -260,10 +365,10 @@ export function formatText(input: string): FormatResult {
     return `) ${p1}`;
   });
 
-  // 7. Compound word splitting (e.g. socksthey -> socks they, goldand -> gold and, theybecame -> they became)
+  // 7. Compound word splitting (e.g. socksthey -> socks they, goldand -> gold and, theybecame -> they became, Harryamused -> Harry amused)
   text = text.replace(/\b[a-zA-Z]+\b/g, (tok) => {
-    // If capitalized (e.g. Wizardwear, Gladrags, Dobby) or all uppercase, keep intact!
-    if (tok[0] === tok[0].toUpperCase() || tok === tok.toUpperCase()) {
+    // Keep all-uppercase acronyms (e.g. GDPR) intact
+    if (tok === tok.toUpperCase()) {
       return tok;
     }
     const lower = tok.toLowerCase();
@@ -271,16 +376,30 @@ export function formatText(input: string): FormatResult {
     if (validWordsSet.has(lower)) {
       return tok;
     }
-    // Unknown lowercase token: attempt Viterbi compound split
-    if (lower.length >= 4) {
-      const splitPieces = viterbiSplit(lower);
-      if (splitPieces) {
-        const replacement = splitPieces.join(' ');
-        changes.push(`拆分粘连词: ${tok} -> ${replacement}`);
-        return replacement;
-      }
+    if (lower.length < 4) {
+      return tok;
     }
-    return tok;
+
+    const isCapitalized = tok[0] === tok[0].toUpperCase();
+    const splitPieces = viterbiSplit(lower);
+    if (!splitPieces) {
+      return tok;
+    }
+
+    if (isCapitalized) {
+      // Protect coined/proper nouns (e.g. Gladrags, Wizardwear) while splitting clear sticky phrases (e.g. Harryamused, Theboy)
+      if (!shouldSplitCapitalizedToken(splitPieces)) {
+        return tok;
+      }
+      const [first, ...rest] = splitPieces;
+      const replacement = [first[0].toUpperCase() + first.slice(1), ...rest].join(' ');
+      changes.push(`拆分粘连词: ${tok} -> ${replacement}`);
+      return replacement;
+    }
+
+    const replacement = splitPieces.join(' ');
+    changes.push(`拆分粘连词: ${tok} -> ${replacement}`);
+    return replacement;
   });
 
   // 8. Normalize multiple spaces and spaces around punctuation
