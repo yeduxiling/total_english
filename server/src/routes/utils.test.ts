@@ -43,6 +43,18 @@ test('POST /api/utils/format-text integration', async () => {
     assert.strictEqual(cleanData.hasChanges, false);
     assert.strictEqual(cleanData.changeCount, 0);
 
+    // Test past participle preservation (e.g. panted must NOT become "pant ed")
+    const pantedRes = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'He panted and gulped as the door creaked.' }),
+    });
+    assert.strictEqual(pantedRes.status, 200);
+    const pantedData = (await pantedRes.json()) as any;
+    assert.strictEqual(pantedData.formatted, 'He panted and gulped as the door creaked.');
+    assert.strictEqual(pantedData.hasChanges, false);
+    assert.strictEqual(pantedData.changeCount, 0);
+
     // Test invalid body
     const badRes = await fetch(url, {
       method: 'POST',

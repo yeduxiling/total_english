@@ -302,3 +302,134 @@ test('Acceptance Criteria: Invisible joiners/separators between words and singul
   assert.strictEqual(formatText('though\u2028the').formatted, 'though the');
   assert.strictEqual(formatText('the\uFFFCsqueak').formatted, 'the squeak');
 });
+
+test('Preserve regular past tense / past participle (-ed) and other inflected English words', () => {
+  const pastParticiples = [
+    'panted',
+    'Panted',
+    'gulped',
+    'sneered',
+    'stuttered',
+    'flinched',
+    'slouched',
+    'prodded',
+    'clattered',
+    'creaked',
+    'squeaked',
+    'wailed',
+    'sniggered',
+    'snickered',
+    'bellowed',
+    'shrieked',
+    'yelped',
+    'whimpered',
+    'slackened',
+    'mimicked',
+    'frolicked',
+    'picnicked',
+    'lurched',
+    'swooped',
+    'scampered',
+    'plodded',
+    'prowled',
+    'spluttered',
+    'sputtered',
+    'hiccuped',
+    'marvelled',
+    'quarrelled',
+    'ranted',
+    'daunted',
+    'flaunted',
+    'sauntered',
+    'meandered',
+    'blundered',
+    'jotted',
+    'clotted',
+    'flitted',
+    'gritted',
+    'howled',
+    'furled',
+    'leered',
+    'lolled',
+    'roiled',
+    'foraged',
+    'berated',
+    'belied',
+    'bemoaned',
+    'snitched',
+    'hexed',
+    'jinxed',
+    'outsmarted',
+    'overreacted',
+    'unbuttoned',
+    'repainted',
+  ];
+
+  for (const word of pastParticiples) {
+    const res = formatText(word);
+    assert.strictEqual(res.formatted, word, `Expected past tense/participle "${word}" to remain unsplit`);
+    assert.strictEqual(res.hasChanges, false, `Expected "${word}" to report hasChanges = false`);
+  }
+
+  const otherInflections = [
+    'panting',
+    'clenching',
+    'clattering',
+    'bellowing',
+    'yelping',
+    'frolicking',
+    'lurching',
+    'scampering',
+    'spluttering',
+    'marvelling',
+    'prodding',
+    'redder',
+    'reddest',
+    'madder',
+    'maddest',
+    'fatter',
+    'fattest',
+    'gulps',
+    'sneers',
+    'stutters',
+    'flinches',
+    'creaks',
+    'squeaks',
+    'clenches',
+    'whimpers',
+    'scampers',
+    'splutters',
+    'daunts',
+    'disbelievingly',
+    'breathlessly',
+    'clumsiness',
+  ];
+
+  for (const word of otherInflections) {
+    const res = formatText(word);
+    assert.strictEqual(res.formatted, word, `Expected inflected word "${word}" to remain unsplit`);
+    assert.strictEqual(res.hasChanges, false, `Expected "${word}" to report hasChanges = false`);
+  }
+
+  // Full sentence combining past participles with genuine sticky words
+  const mixedInput =
+    'He panted heavily and gulped forair as the wind howled offthe moor, while Malfoy sneered andthe door creaked.';
+  const mixedExpected =
+    'He panted heavily and gulped for air as the wind howled off the moor, while Malfoy sneered and the door creaked.';
+  const mixedRes = formatText(mixedInput);
+  assert.strictEqual(mixedRes.formatted, mixedExpected);
+  assert.strictEqual(mixedRes.hasChanges, true);
+
+  // Genuine sticky pairs ending in -ed / -s / -est must still split cleanly
+  assert.strictEqual(formatText('thered').formatted, 'the red');
+  assert.strictEqual(formatText('thebed').formatted, 'the bed');
+  assert.strictEqual(formatText('inbed').formatted, 'in bed');
+  assert.strictEqual(formatText('ofred').formatted, 'of red');
+  assert.strictEqual(formatText('inred').formatted, 'in red');
+  assert.strictEqual(formatText('tobed').formatted, 'to bed');
+  assert.strictEqual(formatText('toled').formatted, 'to led');
+  assert.strictEqual(formatText('wered').formatted, 'we red');
+  assert.strictEqual(formatText('andred').formatted, 'and red');
+  assert.strictEqual(formatText('thetest').formatted, 'the test');
+  assert.strictEqual(formatText('shewas').formatted, 'she was');
+});
