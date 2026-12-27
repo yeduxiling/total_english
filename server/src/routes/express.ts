@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { getDb } from '../db/init.js';
-import { callLlmWithRetry } from '../utils/llm.js';
+import { buildChatRequestBody, callLlmWithRetry } from '../utils/llm.js';
 import { parseLlmResponse } from '../utils/json.js';
 
 const router = Router();
@@ -63,15 +63,14 @@ My assumed expression (Optional): "${assumption ? assumption.trim() : ''}"
 Please tell me the simple, authentic ways to express this. If I provided an assumption, evaluate whether it is correct and natural. Output strictly in the specified JSON format.`;
 
   const apiUrl = `${modelConfig.base_url.replace(/\/$/, '')}/chat/completions`;
-  const requestBody = {
-    model: modelConfig.model_id,
+  const requestBody = buildChatRequestBody(modelConfig, {
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt },
     ],
     temperature: 0.3,
     max_tokens: 2000,
-  };
+  });
 
   try {
     const rawContent = await callLlmWithRetry({

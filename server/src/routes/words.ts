@@ -111,19 +111,18 @@ You MUST output strictly a JSON object with no markdown formatting and no extra 
 Please output the KK phonetic symbol.`;
 
   const apiUrl = `${modelConfig.base_url.replace(/\/$/, '')}/chat/completions`;
-  const requestBody = {
-    model: modelConfig.model_id,
-    messages: [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt },
-    ],
-    temperature: 0.1,
-    max_tokens: 1000,
-  };
 
   try {
-    const { callLlmWithRetry } = await import('../utils/llm.js');
+    const { buildChatRequestBody, callLlmWithRetry } = await import('../utils/llm.js');
     const { parseLlmResponse } = await import('../utils/json.js');
+    const requestBody = buildChatRequestBody(modelConfig, {
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      temperature: 0.1,
+      max_tokens: 1000,
+    });
     
     const rawContent = await callLlmWithRetry({
       apiUrl,

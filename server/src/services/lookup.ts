@@ -1,6 +1,6 @@
 import { getDb } from '../db/init.js';
 import { parseLlmResponse } from '../utils/json.js';
-import { callLlmWithRetry } from '../utils/llm.js';
+import { buildChatRequestBody, callLlmWithRetry } from '../utils/llm.js';
 import { compareMeanings } from './meaning-compare.js';
 
 interface LookupRequest {
@@ -308,15 +308,14 @@ export async function performLookup(req: LookupRequest): Promise<{
 
   // 5. 调用大模型 (使用高可用自动重试机制)
   const apiUrl = `${modelConfig.base_url.replace(/\/$/, '')}/chat/completions`;
-  const requestBody = {
-    model: modelConfig.model_id,
+  const requestBody = buildChatRequestBody(modelConfig, {
     messages: [
       { role: 'system', content: promptTemplate.system_prompt },
       { role: 'user', content: userPrompt },
     ],
     temperature: 0.3,
     max_tokens: 4096,
-  };
+  });
 
   const rawContent = await callLlmWithRetry({
     apiUrl,

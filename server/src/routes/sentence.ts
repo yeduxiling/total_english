@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { getDb } from '../db/init.js';
 import { parseLlmResponse } from '../utils/json.js';
-import { callLlmWithRetry } from '../utils/llm.js';
+import { buildChatRequestBody, callLlmWithRetry } from '../utils/llm.js';
 import { formatText } from '../utils/textFormatter.js';
 
 interface Chunk {
@@ -72,15 +72,14 @@ router.post('/analyze', async (req, res) => {
     }
 
     const apiUrl = `${modelConfig.base_url.replace(/\/$/, '')}/chat/completions`;
-    const requestBody = {
-      model: modelConfig.model_id,
+    const requestBody = buildChatRequestBody(modelConfig, {
       messages: [
         { role: 'system', content: promptTemplate.system_prompt },
         { role: 'user', content: userPrompt },
       ],
       temperature: 0.2,
       max_tokens: 4096,
-    };
+    });
 
     const rawContent = await callLlmWithRetry({
       apiUrl,

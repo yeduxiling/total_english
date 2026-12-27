@@ -1,6 +1,12 @@
 import { Router } from 'express';
 import { getDb } from '../db/init.js';
 import { v4 as uuidv4 } from 'uuid';
+import {
+  buildChatRequestBody,
+  extractApiErrorMessage,
+  normalizeReasoningEffort,
+  VALID_REASONING_EFFORTS,
+} from '../utils/llm.js';
 
 const router = Router();
 
@@ -33,9 +39,17 @@ router.get('/models/active', (_req, res) => {
 
 // POST /api/settings/models - 创建模型配置
 router.post('/models', (req, res) => {
-  const { name, baseUrl, apiKey, modelId } = req.body;
+  const { name, baseUrl, apiKey, modelId, reasoningEffort } = req.body;
   if (!name || !baseUrl || !apiKey || !modelId) {
-    return res.status(400).json({ error: '缺少必要字段' });
+    return res.status(400).json({ error: 'Missing required fields.' });
+  }
+
+  const hasReasoningInput = typeof reasoningEffort === 'string' && reasoningEffort.trim() !== '';
+  const normalizedEffort = normalizeReasoningEffort(reasoningEffort);
+  if (hasReasoningInput && !normalizedEffort) {
+    return res.status(400).json({
+      error: `Invalid reasoningEffort. Allowed values: ${VALID_REASONING_EFFORTS.join(', ')}.`,
+    });
   }
 
   const db = getDb();
@@ -49,14 +63,14 @@ router.post('/models', (req, res) => {
     const isActive = isFirst ? 1 : 0;
 
     db.prepare(`
-      INSERT INTO model_configs (id, name, base_url, api_key, model_id, is_active)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(id, name, baseUrl, apiKey, modelId, isActive);
+      INSERT INTO model_configs (id, name, base_url, api_key, model_id, reasoning_effort, is_active)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(id, name, baseUrl, apiKey, modelId, normalizedEffort, isActive);
   });
 
   try {
     transaction();
-    res.status(201).json({ id, message: '模型配置已创建' });
+    res.status(201).json({ id, message: 'Model configuration created.' });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -65,17 +79,25 @@ router.post('/models', (req, res) => {
 // PUT /api/settings/models/:id - 更新模型配置
 router.put('/models/:id', (req, res) => {
   const { id } = req.params;
-  const { name, baseUrl, apiKey, modelId } = req.body;
+  const { name, baseUrl, apiKey, modelId, reasoningEffort } = req.body;
   if (!name || !baseUrl || !modelId) {
-    return res.status(400).json({ error: '缺少必要字段' });
+    return res.status(400).json({ error: 'Missing required fields.' });
+  }
+
+  const hasReasoningInput = typeof reasoningEffort === 'string' && reasoningEffort.trim() !== '';
+  const normalizedEffort = normalizeReasoningEffort(reasoningEffort);
+  if (hasReasoningInput && !normalizedEffort) {
+    return res.status(400).json({
+      error: `Invalid reasoningEffort. Allowed values: ${VALID_REASONING_EFFORTS.join(', ')}.`,
+    });
   }
 
   const db = getDb();
 
   try {
-    const existing = db.prepare('SELECT api_key FROM model_configs WHERE id = ?').get(id) as any;
+    const existing = db.prepare('SELECT api_key, reasoning_effort FROM model_configs WHERE id = ?').get(id) as any;
     if (!existing) {
-      return res.status(404).json({ error: '配置不存在' });
+      return res.status(404).json({ error: 'Configuration not found.' });
     }
 
     let finalApiKey = existing.api_key;
@@ -84,13 +106,16 @@ router.put('/models/:id', (req, res) => {
       finalApiKey = apiKey;
     }
 
+    const finalReasoningEffort =
+      reasoningEffort === undefined ? existing.reasoning_effort ?? null : normalizedEffort;
+
     db.prepare(`
       UPDATE model_configs 
-      SET name = ?, base_url = ?, api_key = ?, model_id = ?
+      SET name = ?, base_url = ?, api_key = ?, model_id = ?, reasoning_effort = ?
       WHERE id = ?
-    `).run(name, baseUrl, finalApiKey, modelId, id);
+    `).run(name, baseUrl, finalApiKey, modelId, finalReasoningEffort, id);
 
-    res.json({ message: '模型配置已更新' });
+    res.json({ message: 'Model configuration updated.' });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -122,13 +147,22 @@ router.post('/models/:id/test', async (req, res) => {
 
   const apiUrl = `${model.base_url.replace(/\/$/, '')}/chat/completions`;
   const startTime = Date.now();
+  const testTimeoutMs = 25000;
 
-  // 15s 超时保护，避免请求无限挂起
+  // 25s 超时保护，避免请求无限挂起，同时兼容思考模型首次响应
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  const timeoutId = setTimeout(() => controller.abort(), testTimeoutMs);
 
   try {
-    console.log(`🧪 [Test] Sending request to: ${apiUrl} | model: ${model.model_id}`);
+    const requestBody = buildChatRequestBody(model, {
+      messages: [{ role: 'user', content: 'Reply with the single word: OK' }],
+      max_tokens: 1024, // 预留思考模型 token 空间，避免 thinking 耗尽导致 content 为空
+      temperature: 0,
+    });
+    console.log(
+      `🧪 [Test] Sending request to: ${apiUrl} | model: ${model.model_id}` +
+        (requestBody.reasoning_effort ? ` | reasoning_effort: ${requestBody.reasoning_effort}` : '')
+    );
     const response = await fetch(apiUrl, {
       method: 'POST',
       signal: controller.signal,
@@ -136,12 +170,7 @@ router.post('/models/:id/test', async (req, res) => {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${model.api_key}`,
       },
-      body: JSON.stringify({
-        model: model.model_id,
-        messages: [{ role: 'user', content: 'Reply with the single word: OK' }],
-        max_tokens: 128,   // 适当放大，避免 reasoning 模型消耗所有 token 导致 content 为空
-        temperature: 0,
-      }),
+      body: JSON.stringify(requestBody),
     });
 
     clearTimeout(timeoutId);
@@ -149,22 +178,11 @@ router.post('/models/:id/test', async (req, res) => {
 
     if (!response.ok) {
       const errorText = await response.text();
-      let cleanError = errorText;
-      // 优先解析 JSON 错误体（OpenAI / DeepSeek / GLM 风格）
-      try {
-        const errJson = JSON.parse(errorText);
-        const msg = errJson?.error?.message || errJson?.message;
-        if (msg) cleanError = String(msg);
-      } catch { /* 非 JSON，继续用文本 */ }
-      // 如果是 HTML 错误页，提取 title
-      if (cleanError === errorText && /<[a-z][\s\S]*>/i.test(errorText)) {
-        const titleMatch = errorText.match(/<title>(.*?)<\/title>/i);
-        cleanError = titleMatch?.[1]?.trim() || errorText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 120);
-      }
+      const cleanError = extractApiErrorMessage(errorText);
       return res.json({ ok: false, error: `HTTP ${response.status}: ${cleanError}`, latency, requestUrl: apiUrl });
     }
 
-    const data = await response.json() as any;
+    const data = (await response.json()) as any;
     // 兼容多种模型响应结构：优先取 content，回退取 reasoning_content
     const content = data.choices?.[0]?.message?.content;
     const reasoningContent = data.choices?.[0]?.message?.reasoning_content;
@@ -187,7 +205,7 @@ router.post('/models/:id/test', async (req, res) => {
     const isTimeout = err.name === 'AbortError';
     return res.json({
       ok: false,
-      error: isTimeout ? 'Request timed out (15s)' : (err.message || 'Network connection failed'),
+      error: isTimeout ? `Request timed out (${Math.round(testTimeoutMs / 1000)}s)` : (err.message || 'Network connection failed'),
       latency,
       requestUrl: apiUrl,
     });

@@ -1,5 +1,5 @@
 import { getDb } from '../db/init.js';
-import { callLlmWithRetry } from '../utils/llm.js';
+import { buildChatRequestBody, callLlmWithRetry } from '../utils/llm.js';
 import { parseLlmResponse } from '../utils/json.js';
 
 interface WordRow {
@@ -38,14 +38,13 @@ async function runMigration() {
     const systemPrompt = `You are a professional English linguist. Identify the KK (Kenyon and Knott) phonetic transcription (US English pronunciation, enclosed in slashes) for the given list of words. Output strictly in a single JSON object where the keys are the input words and the values are their KK phonetic transcriptions (e.g. {"water": "/ˈwɑːtər/", "bad": "/bæd/"}). Do NOT output any markdown code blocks, backticks, or extra text. Output only raw JSON.`;
     const userPrompt = `Words: [${batch.map(w => w.word).join(', ')}]`;
 
-    const requestBody = {
-      model: modelConfig.model_id,
+    const requestBody = buildChatRequestBody(modelConfig, {
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
       temperature: 0.1,
-    };
+    });
 
     try {
       const rawContent = await callLlmWithRetry({

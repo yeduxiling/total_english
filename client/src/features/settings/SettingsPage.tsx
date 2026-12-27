@@ -149,6 +149,7 @@ interface LlmConfig {
   id: string;
   name: string;
   model_id: string;
+  reasoning_effort?: string | null;
   is_active: number;
   base_url: string;
   api_key?: string;
@@ -178,6 +179,7 @@ export default function SettingsPage() {
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [modelId, setModelId] = useState('');
+  const [reasoningEffort, setReasoningEffort] = useState('');
   
   const [savingLLM, setSavingLLM] = useState(false);
   const [message, setMessage] = useState({ text: '', type: '' });
@@ -208,13 +210,13 @@ export default function SettingsPage() {
         res = await fetch(`/api/settings/models/${editingId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, baseUrl, apiKey, modelId }),
+          body: JSON.stringify({ name, baseUrl, apiKey, modelId, reasoningEffort: reasoningEffort || null }),
         });
       } else {
         res = await fetch('/api/settings/models', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, baseUrl, apiKey, modelId }),
+          body: JSON.stringify({ name, baseUrl, apiKey, modelId, reasoningEffort: reasoningEffort || null }),
         });
       }
       if (res.ok) {
@@ -281,12 +283,14 @@ export default function SettingsPage() {
       setBaseUrl(config.base_url);
       setApiKey(config.api_key || '');
       setModelId(config.model_id);
+      setReasoningEffort(config.reasoning_effort || '');
     } else {
       setEditingId(null);
       setName('New LLM Config');
       setBaseUrl('https://api.openai.com/v1');
       setApiKey('');
       setModelId('gpt-4o');
+      setReasoningEffort('');
     }
     setIsEditingConfig(true);
   };
@@ -339,7 +343,10 @@ export default function SettingsPage() {
                           />
                           <div className="llm-card-info">
                             <span className="llm-name">{c.name}</span>
-                            <span className="llm-model">{c.model_id}</span>
+                            <span className="llm-model">
+                              {c.model_id}
+                              {c.reasoning_effort ? ` · ${c.reasoning_effort}` : ''}
+                            </span>
                           </div>
                         </div>
                         <div className="llm-card-right">
@@ -430,8 +437,28 @@ export default function SettingsPage() {
                       type="text" 
                       value={modelId} 
                       onChange={e => setModelId(e.target.value)} 
-                      placeholder="e.g. gpt-4o or deepseek-chat" 
+                      placeholder="e.g. gpt-4o or gemini-helium" 
                     />
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="llm-reasoning-effort">Reasoning Effort (Optional)</label>
+                    <select
+                      id="llm-reasoning-effort"
+                      className="input"
+                      value={reasoningEffort}
+                      onChange={e => setReasoningEffort(e.target.value)}
+                    >
+                      <option value="">Default (Provider default)</option>
+                      <option value="minimal">Minimal — Fastest, minimal thinking</option>
+                      <option value="low">Low — Fast, light thinking (Recommended for Gemini Helium)</option>
+                      <option value="medium">Medium — Balanced thinking</option>
+                      <option value="high">High — Deep thinking</option>
+                      <option value="xhigh">Extra High — Maximum thinking</option>
+                    </select>
+                    <span className="form-hint">
+                      Only sent when selected. Leave as Default for standard non-reasoning models.
+                    </span>
                   </div>
                 </div>
 

@@ -1,3 +1,92 @@
+export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+
+export const VALID_REASONING_EFFORTS: readonly ReasoningEffort[] = [
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+];
+
+export function normalizeReasoningEffort(value: unknown): ReasoningEffort | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed) return null;
+  return (VALID_REASONING_EFFORTS as readonly string[]).includes(trimmed)
+    ? (trimmed as ReasoningEffort)
+    : null;
+}
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+export interface ModelConfigLike {
+  model_id: string;
+  reasoning_effort?: string | null;
+}
+
+export function buildChatRequestBody(
+  modelConfig: ModelConfigLike,
+  params: {
+    messages: ChatMessage[];
+    temperature?: number;
+    max_tokens?: number;
+  }
+): Record<string, any> {
+  const body: Record<string, any> = {
+    model: modelConfig.model_id,
+    messages: params.messages,
+  };
+
+  if (params.temperature !== undefined) {
+    body.temperature = params.temperature;
+  }
+  if (params.max_tokens !== undefined) {
+    body.max_tokens = params.max_tokens;
+  }
+
+  const effort = normalizeReasoningEffort(modelConfig.reasoning_effort);
+  if (effort) {
+    body.reasoning_effort = effort;
+  }
+
+  return body;
+}
+
+/**
+ * 从多种服务商错误响应中提取可读错误信息
+ * 支持：OpenAI/DeepSeek/GLM 对象格式、Google Gemini 数组格式 [{ error: { message } }]、HTML 错误页
+ */
+export function extractApiErrorMessage(errorText: string): string {
+  if (!errorText || !errorText.trim()) {
+    return 'Gateway/Service error';
+  }
+
+  if (/<[a-z][\s\S]*>/i.test(errorText)) {
+    const titleMatch = errorText.match(/<title>(.*?)<\/title>/i);
+    if (titleMatch && titleMatch[1]) {
+      return titleMatch[1].trim();
+    }
+    const stripped = errorText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    return stripped.length > 120 ? `${stripped.substring(0, 120)}...` : stripped;
+  }
+
+  try {
+    const parsedJson = JSON.parse(errorText);
+    const firstItem = Array.isArray(parsedJson) ? parsedJson[0] : parsedJson;
+    const msg = firstItem?.error?.message || firstItem?.message;
+    if (msg) {
+      return String(msg);
+    }
+  } catch {
+    // 非 JSON，保留原文本
+  }
+
+  return errorText.trim();
+}
+
 interface LlmRequestOptions {
   apiUrl: string;
   apiKey: string;
@@ -38,23 +127,7 @@ export async function callLlmWithRetry(options: LlmRequestOptions): Promise<stri
 
       if (!response.ok) {
         const errorText = await response.text();
-        let cleanText = errorText;
-        if (/<[a-z][\s\S]*>/i.test(errorText)) {
-          const titleMatch = errorText.match(/<title>(.*?)<\/title>/i);
-          if (titleMatch && titleMatch[1]) {
-            cleanText = titleMatch[1].trim();
-          } else {
-            cleanText = errorText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-            if (cleanText.length > 120) cleanText = cleanText.substring(0, 120) + '...';
-          }
-        } else {
-          try {
-            const parsedJson = JSON.parse(errorText);
-            cleanText = parsedJson.error?.message || parsedJson.message || errorText;
-          } catch {
-            // keep errorText
-          }
-        }
+        const cleanText = extractApiErrorMessage(errorText);
 
         const isNonRetryable = [400, 401, 403, 404].includes(response.status);
         const err = new Error(`Model API error (HTTP ${response.status}): ${cleanText || 'Gateway/Service error'}`);

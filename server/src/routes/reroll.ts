@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { getDb } from '../db/init.js';
 import { parseLlmResponse } from '../utils/json.js';
-import { callLlmWithRetry } from '../utils/llm.js';
+import { buildChatRequestBody, callLlmWithRetry } from '../utils/llm.js';
 
 const router = Router();
 
@@ -36,15 +36,14 @@ router.post('/', async (req, res) => {
 
     // 4. 调用模型 (使用高可用自动重试机制)
     const apiUrl = `${modelConfig.base_url.replace(/\/$/, '')}/chat/completions`;
-    const requestBody = {
-      model: modelConfig.model_id,
+    const requestBody = buildChatRequestBody(modelConfig, {
       messages: [
         { role: 'system', content: promptTemplate.system_prompt },
         { role: 'user', content: userPrompt },
       ],
       temperature: 0.7, // 稍微调高温度增加多样性
       max_tokens: 2048,
-    };
+    });
 
     const rawContent = await callLlmWithRetry({
       apiUrl,

@@ -304,6 +304,14 @@
   color: var(--color-text-tertiary);
 }
 
+.form-hint {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--color-text-tertiary);
+  line-height: 1.4;
+}
+
 .llm-card-actions {
   display: flex;
   gap: var(--space-2);

@@ -68,6 +68,7 @@ export function initDatabase(): void {
       base_url TEXT NOT NULL,
       api_key TEXT NOT NULL,
       model_id TEXT NOT NULL,
+      reasoning_effort TEXT,
       is_active INTEGER DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
@@ -248,6 +249,15 @@ export function initDatabase(): void {
   // 动态升级 sentences 表，添加 source_tag 字段
   try {
     db.exec('ALTER TABLE sentences ADD COLUMN source_tag TEXT;');
+  } catch (e: any) {
+    if (!e.message.includes('duplicate column name')) {
+      throw e;
+    }
+  }
+
+  // 动态升级 model_configs 表，添加可选的 reasoning_effort 字段（兼容 Gemini 等思考模型）
+  try {
+    db.exec('ALTER TABLE model_configs ADD COLUMN reasoning_effort TEXT;');
   } catch (e: any) {
     if (!e.message.includes('duplicate column name')) {
       throw e;

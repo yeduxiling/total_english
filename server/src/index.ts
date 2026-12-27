@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import { createRequire } from 'module';
 import { initDatabase } from './db/init.js';
 import wordsRouter from './routes/words.js';
 import settingsRouter from './routes/settings.js';
@@ -18,6 +19,19 @@ import utilsRouter from './routes/utils.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
+
+// 可选出站代理支持：仅在设置了 HTTP_PROXY / HTTPS_PROXY 时为 Node 内置 fetch 启用代理
+const outboundProxy = process.env.HTTPS_PROXY || process.env.HTTP_PROXY;
+if (outboundProxy) {
+  try {
+    const require = createRequire(import.meta.url);
+    const { EnvHttpProxyAgent, setGlobalDispatcher } = require('undici');
+    setGlobalDispatcher(new EnvHttpProxyAgent());
+    console.log(`🌐 Outbound HTTP proxy enabled: ${outboundProxy}`);
+  } catch (err: any) {
+    console.warn(`⚠️ Failed to initialize outbound HTTP proxy (${outboundProxy}): ${err.message}`);
+  }
+}
 
 // 中间件
 app.use(cors());
